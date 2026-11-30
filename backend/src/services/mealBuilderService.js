@@ -145,7 +145,7 @@ function pickPrimaryProtein({ preferredDiet, preferredCuisine, allergies }) {
   ).filter((item) => isAllergySafe(allergies, [item.name]));
 
   if (!candidates.length) {
-    return PROTEIN_BASES.find((item) => isAllergySafe(allergies, [item.name])) || PROTEIN_BASES[0];
+    return null;
   }
 
   const cuisineHit = candidates.find((item) =>
@@ -363,6 +363,7 @@ function buildSinglePlan({ remaining, allergies, preferences, ingredientFocus })
     preferredCuisine: preferences.preferredCuisine,
     allergies,
   });
+  if (!proteinBase) return null;
 
   const carbBase = pickCarbBase(remaining, ingredientFocus);
   const fiberBase = pickFiberOption(remaining, allergies);
@@ -467,7 +468,7 @@ function buildMealSuggestions({
     );
   }
 
-  return plans;
+  return plans.filter(plan => plan && !plan.allergyWarnings.length);
 }
 
 function buildMealBuilderPlan({

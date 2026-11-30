@@ -30,7 +30,7 @@ async function listInteractionsByUser(userId, limit = 500) {
       .lean();
   }
 
-  const data = await dataStore.readData();
+  const data = await dataStore.readData(['userContentInteractions']);
   return (data.userContentInteractions || [])
     .filter((row) => row.userId === userId)
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
@@ -45,7 +45,7 @@ async function listAllInteractions(limit = 5000) {
       .lean();
   }
 
-  const data = await dataStore.readData();
+  const data = await dataStore.readData(['userContentInteractions']);
   return (data.userContentInteractions || [])
     .slice()
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))

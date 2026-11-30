@@ -612,31 +612,8 @@ async function getFoods(context = {}) {
   }
 
   const local = buildLocalFoodCatalog();
-  const extraRows = [];
-
-  for (let i = 0; i < local.length; i += 1) {
-    const base = local[i];
-    extraRows.push({
-      ...base,
-      id: `${base.id}-pre`,
-      foodName: `${base.baseFoodName || base.foodName} (pre-workout)`,
-      tags: Array.from(new Set([...base.tags, 'pre-workout', 'energy'])),
-      carbs: round(base.carbs * 1.1),
-      calories: round(base.calories * 1.08, 0),
-    });
-    extraRows.push({
-      ...base,
-      id: `${base.id}-post`,
-      foodName: `${base.baseFoodName || base.foodName} (post-workout)`,
-      tags: Array.from(new Set([...base.tags, 'post-workout', 'recovery'])),
-      protein: round(base.protein * 1.12),
-      calories: round(base.calories * 1.05, 0),
-    });
-  }
-
-  const combined = [...local, ...extraRows];
-  writeCached(CACHE_SCOPE, cacheKeyParts, combined);
-  return limitFoodPool(applyContextOrdering(combined, context), requested);
+  writeCached(CACHE_SCOPE, cacheKeyParts, local);
+  return limitFoodPool(applyContextOrdering(local, context), requested);
 }
 
 module.exports = {

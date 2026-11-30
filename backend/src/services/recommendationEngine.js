@@ -77,11 +77,8 @@ function normalizeCandidate(candidate = {}) {
     foodName: candidate.foodName || candidate.suggestedMeal || '',
     cuisineType: candidate.cuisineType || candidate.cuisine || '',
     distance: Number.isFinite(Number(candidate.distance)) ? Number(candidate.distance) : null,
-    calories: toNumber(nutrition.calories, 0),
-    protein: toNumber(nutrition.protein, 0),
-    carbs: toNumber(nutrition.carbs, 0),
-    fats: toNumber(nutrition.fats, 0),
-    fiber: toNumber(nutrition.fiber, 0),
+    ...Object.fromEntries(['calories', 'protein', 'carbs', 'fats', 'fiber'].map(key =>
+      [key, nutrition[key] === null || nutrition[key] === undefined || nutrition[key] === '' ? null : toNumber(nutrition[key], null)])),
     dietTags: Array.isArray(nutrition.dietTags) ? nutrition.dietTags.map((item) => normalizeText(item)) : [],
     ingredients: Array.isArray(nutrition.ingredients) ? nutrition.ingredients : [],
     allergyWarnings: Array.isArray(candidate.allergyWarnings) ? candidate.allergyWarnings : [],
@@ -141,6 +138,7 @@ function buildUserBehaviorProfile(interactions = [], nowDate = new Date()) {
 }
 
 function macroFit(itemMacro, remainingMacro, baseline) {
+  if (itemMacro === null || itemMacro === undefined || !Number.isFinite(Number(itemMacro))) return 0;
   const itemValue = Math.max(0, toNumber(itemMacro, 0));
   const remainingValue = toNumber(remainingMacro, 0);
 
@@ -173,6 +171,7 @@ function computeMacroMatch(candidate, remaining) {
 }
 
 function computeCalorieFit(candidate, remaining) {
+  if (candidate.calories === null) return 0;
   const calories = Math.max(0, candidate.calories);
   const remainingCalories = toNumber(remaining.calories, 0);
 
@@ -236,6 +235,8 @@ function computeHistoryScore(candidate, historyProfile) {
 }
 
 function computeGoalAlignment(candidate, preferences) {
+  // Unknown nutrients cannot earn a low-calorie or macro-balance benefit.
+  if (['calories', 'protein', 'carbs', 'fats'].some(key => candidate[key] === null)) return 0;
   const fitnessGoal = normalizeText(preferences.fitnessGoal || 'maintain');
   const calories = Math.max(0, candidate.calories);
   const protein = Math.max(0, candidate.protein);

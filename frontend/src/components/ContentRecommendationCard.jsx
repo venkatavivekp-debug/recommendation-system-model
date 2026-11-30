@@ -20,7 +20,7 @@ export default function ContentRecommendationCard({
     return null
   }
 
-  const confidence = matchPercent(item.confidencePct, item.confidence, item.score)
+  const confidence = matchPercent(item)
   const tags = contentTags(item, variant)
   const hasArtwork = item.imageUrl && failedImage !== item.imageUrl
 
@@ -48,10 +48,11 @@ export default function ContentRecommendationCard({
           {tags.map((tag) => <span className="pill" key={tag}>{tag}</span>)}
         </div>
       ) : null}
-      <div className="confidence-meter" aria-label={`Recommendation fit score ${confidence} out of 100`}>
-        <span>Fit score {confidence}/100</span>
+      <div className="confidence-meter">
+        <span>{confidence === null ? 'Fit unavailable' : `Fit score ${confidence}/100`}</span>
       </div>
       {item.reason ? <p>{item.reason}</p> : null}
+      {item.metadataNotice ? <p className="helper-note">{item.metadataNotice}</p> : null}
       {item.recommendation?.scoreTrace || (Array.isArray(item.topFactors) && item.topFactors.length) ? (
         <details className="score-details">
           <summary>Scoring details</summary>

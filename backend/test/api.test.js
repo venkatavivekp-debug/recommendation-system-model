@@ -25,6 +25,341 @@ const candidateGenerationService = require('../src/services/candidateGenerationS
 const foodDataProvider = require('../src/services/dataProviders/foodDataProvider');
 const bandit = require('../src/services/banditDecisionService');
 
+test('LinUCB matches an independent rank-one inverse for each reward and separates Fit from exploration', async () => {
+  const users = require('../src/models/userModel');
+  const values = [1, 0.6, 0.8, 0.2, 0.5, 0.7, 0.4, 0.9];
+  const x = values.map(value => value / Math.sqrt(8));
+  const norm = x.reduce((sum, value) => sum + value * value, 0);
+  const candidate = { id: 'analytical', recommendation: { confidence: 0.6, features: {
+    preferenceFit: 0.8, affinityFit: 0.2, sessionIntentFit: 0.5, macroFit: 0.7, contextFit: 0.4, crossDomainFit: 0.9,
+  } } };
+  const options = { domain: 'food', crossDomainSignals: [{ sourceDomain: 'fitness', targetDomain: 'food' }] };
+  assert.deepEqual(bandit.candidateFeatures(candidate, options).vector, x);
+  for (const [action, reward] of [['selected', 1], ['save', 1], ['helpful', 0.5], ['not_interested', -1]]) {
+    const id = `analytical-${action}`;
+    await users.createUser({ id, email: `${id}@example.com` });
+    const initial = bandit.rankCandidatesWithBandit([candidate], options);
+    await bandit.logImpressions(id, 'food', initial);
+    await bandit.applyFeedback(id, { domain: 'food', action, itemId: candidate.id, recommendationEventId: initial[0].recommendation.recommendationEventId });
+    const policyState = await bandit.getPolicy(id, 'food');
+    const ranked = bandit.rankCandidatesWithBandit([candidate], { ...options, policyState })[0];
+    const trace = ranked.recommendation.scoreTrace;
+    assert.deepEqual(ranked.scoreTrace, trace);
+    assert.ok(Math.abs(trace.banditExploitation - reward * norm / (1 + norm)) < 1e-12);
+    assert.ok(Math.abs(ranked.recommendation.bandit.uncertainty - Math.sqrt(norm / (1 + norm))) < 1e-12);
+    assert.equal(ranked.fitScore, trace.baseScore + trace.adaptivePolicyContribution);
+    assert.equal(ranked.recommendation.confidence, ranked.fitScore);
+    assert.equal(ranked.confidencePct, ranked.fitScore * 100);
+    assert.equal(ranked.rankingUtility, trace.finalScore);
+    assert.ok(ranked.rankingUtility > ranked.fitScore);
+  }
+});
+
+test('feedback and saved items roll back together on local write failures and survive concurrent saves', async (t) => {
+  const users = require('../src/models/userModel');
+  const events = require('../src/models/recommendationInteractionModel');
+  const feedback = require('../src/services/feedbackLearningService');
+  const dataStore = require('../src/models/dataStore');
+  const id = 'atomic-feedback';
+  await users.createUser({ id, email: `${id}@example.com`, savedContent: [] });
+  const candidates = bandit.rankCandidatesWithBandit(['first', 'second'].map(name => ({ id: name, title: name, recommendation: { confidence: 0.6 } })), { domain: 'media' });
+  await bandit.logImpressions(id, 'media', candidates);
+  const payload = index => ({ itemId: candidates[index].id, title: candidates[index].title, contentType: 'movie', contextType: 'daily', recommendationEventId: candidates[index].recommendation.recommendationEventId });
+  const before = await users.findUserById(id);
+  await assert.rejects(contentRecommendationService.saveContentForLater(id, { ...payload(0), recommendationEventId: 'invalid' }), /does not match/);
+  assert.deepEqual(await users.findUserById(id), before);
+  const write = t.mock.method(dataStore, 'writeData', async () => { throw new Error('injected disk failure'); });
+  await assert.rejects(contentRecommendationService.saveContentForLater(id, payload(0)), /injected disk/);
+  write.mock.restore();
+  assert.deepEqual(await users.findUserById(id), before);
+  const contentEvents = require('../src/models/userContentInteractionModel');
+  assert.equal((await contentEvents.listInteractionsByUser(id)).length, 0);
+  await Promise.all(candidates.map((_, i) => contentRecommendationService.saveContentForLater(id, payload(i))));
+  const saved = await users.findUserById(id);
+  assert.equal(saved.savedContent.length, 2);
+  assert.equal(saved.adaptivePolicies.media.updateCount, 2);
+  await contentRecommendationService.saveContentForLater(id, payload(0));
+  assert.equal((await users.findUserById(id)).adaptivePolicies.media.updateCount, 2);
+  assert.equal((await contentEvents.listInteractionsByUser(id)).length, 2);
+
+  const food = bandit.rankCandidatesWithBandit([{ id: 'meal', recommendation: { confidence: 0.5 } }]);
+  await bandit.logImpressions(id, 'food', food);
+  const historyWrite = t.mock.method(events, 'createInteraction', async () => { throw new Error('injected history failure'); });
+  const event = { domain: 'food', itemId: 'meal', action: 'not_interested', recommendationEventId: food[0].recommendation.recommendationEventId };
+  await assert.rejects(feedback.recordDomainFeedback(id, event), /injected history/);
+  historyWrite.mock.restore();
+  assert.equal((await bandit.getPolicy(id, 'food')).updateCount, 0);
+  await feedback.recordDomainFeedback(id, event);
+  assert.equal((await bandit.getPolicy(id, 'food')).updateCount, 1);
+  assert.equal((await events.listInteractionsByUser(id, 100, { feedbackOnly: true })).length, 1);
+});
+
+test('Food rejects unsupported actions without policy or history changes', async () => {
+  const before = await request('/api/food/recommendations?limit=3');
+  const item = before.json.data.recommendations[0];
+  const users = require('../src/models/userModel');
+  const userId = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).sub;
+  const user = await users.findUserById(userId);
+  assert.ok(user);
+  const payload = { itemId: item.id, itemName: item.foodName, recommendationEventId: item.recommendation.recommendationEventId };
+  for (const action of [undefined, '', 'view', 'shown', 'selcted', 'saved']) {
+    const response = await request('/api/food/feedback', { method: 'POST', body: { ...payload, action } });
+    assert.equal(response.response.status, 400);
+  }
+  assert.deepEqual(await users.findUserById(userId), user);
+});
+
+test('Mongo feedback and saves fail before any mutation when atomic persistence is unavailable', async (t) => {
+  const database = require('../src/config/database');
+  const users = require('../src/models/userModel');
+  const feedback = require('../src/services/feedbackLearningService');
+  const id = 'mongo-fail-closed';
+  await users.createUser({ id, email: `${id}@example.com` });
+  const before = await users.findUserById(id);
+  t.mock.method(database, 'isMongoEnabled', () => true);
+  const env = require('../src/config/env');
+  const previousFallback = env.fallbackMode;
+  env.fallbackMode = true;
+  t.after(() => { env.fallbackMode = previousFallback; });
+  const apply = t.mock.method(bandit, 'applyFeedback', () => { throw Error('must not update'); });
+  const unavailable = error => error.statusCode === 503 && error.code === 'ATOMIC_FEEDBACK_UNAVAILABLE';
+  await assert.rejects(feedback.recordDomainFeedback(id, { domain: 'food', action: 'selected', itemId: 'meal' }), unavailable);
+  await assert.rejects(contentRecommendationService.saveContentForLater(id, { itemId: 'movie', title: 'Movie', contentType: 'movie' }), unavailable);
+  assert.equal(apply.mock.callCount(), 0);
+  assert.deepEqual(await users.findUserById(id), before);
+  for (const [url, body] of [
+    ['/api/food/feedback', { itemId: 'meal', action: 'selected' }],
+    ['/api/content/save', { itemId: 'movie', title: 'Movie', contentType: 'movie' }],
+  ]) {
+    const response = await request(url, { method: 'POST', body });
+    assert.equal(response.response.status, 503);
+    assert.equal(response.json.error.code, 'ATOMIC_FEEDBACK_UNAVAILABLE');
+  }
+  assert.equal(apply.mock.callCount(), 0);
+});
+
+test('known allergy and diet conflicts cannot enter Food candidate pools', async () => {
+  const bundle = await candidateGenerationService.generateCandidates({domain:'food',user:{allergies:['peanut'],preferences:{preferredDiet:'vegan'}},context:{intent:'eat_in',query:'peanut'}});
+  assert.equal(bundle.candidates.length, 0);
+  assert.equal(bundle.groups.meals.length, 0);
+  const vegan = await candidateGenerationService.generateCandidates({domain:'food',user:{allergies:[],preferences:{preferredDiet:'vegan'}},context:{intent:'eat_in'}});
+  assert.ok(vegan.candidates.length > 0);
+  assert.ok(vegan.candidates.every(c => c.nutrition.dietTags.includes('vegan')));
+  const override = await candidateGenerationService.generateCandidates({ domain: 'food', user: { preferences: { preferredDiet: 'vegan' } }, context: { intent: 'eat_in', preferredDiet: 'non-veg' } });
+  assert.ok(override.candidates.every(c => c.nutrition.dietTags.includes('vegan')));
+  const lookup = require('../src/services/foodLookupService');
+  assert.deepEqual(await lookup.globalSearchFoods({ query: 'peanut', allergies: ['peanut'] }), []);
+  const suggestions = await lookup.globalSearchFoods({ query: 'chicken', preferredDiet: 'vegan' });
+  assert.ok(suggestions.every(c => c.dietTags.includes('vegan')));
+  const meals = require('../src/services/mealBuilderService');
+  const noProtein = meals.generateRecipeSuggestions({ remaining: { calories: 600 }, preferences: { preferredDiet: 'vegan' }, allergies: ['soy', 'lentils'] });
+  assert.deepEqual(noProtein.recipes, []);
+});
+
+test('cuisine changes ranking while missing nutrition never earns a low-fat bonus', () => {
+  const candidates = ['italian', 'indian'].map(cuisine => ({
+    id: cuisine, title: cuisine, cuisine,
+    nutrition: { calories: 600, protein: 30, carbs: 50, fats: 10, fiber: 5 },
+  }));
+  for (const preferredCuisine of ['italian', 'indian']) {
+    const ranked = recommendationScoringService.scoreCandidates(candidates, {
+      remaining: { calories: 600 }, preferences: { preferredCuisine },
+    }, 2);
+    assert.equal(ranked[0].id, preferredCuisine);
+    assert.match(ranked[0].recommendation.reason, /cuisine matches your profile/);
+  }
+  const rows = recommendationScoringService.scoreCandidates([
+    { id: 'unknown', nutrition: { calories: 600 } },
+    { id: 'known-zero', nutrition: { calories: 600, fats: 0 } },
+  ], { remaining: { calories: 600 }, macroFocus: 'fats' }, 2);
+  assert.equal(rows[0].id, 'known-zero');
+  assert.ok(rows[0].recommendation.features.macroFit > rows[1].recommendation.features.macroFit);
+  assert.ok(rows.every(row => Number.isFinite(row.recommendation.confidence)));
+});
+
+test('moderate workout context retains session intent and provenance through every Food rule branch', () => {
+  const workout = crossDomainMappingService.buildWorkoutContext({ id:'moderate',createdAt:new Date().toISOString(),workoutType:'running',durationMinutes:40,intensity:'intense',foodPreference:'chicken' });
+  for (const totalCaloriesBurned of [0, 500]) {
+    const mapping = crossDomainMappingService.mapFitnessToFoodContext({exerciseSummary:{latestWorkout:workout,totalCaloriesBurned}});
+    assert.equal(mapping.workoutContext.foodPreference, 'chicken');
+    const provenance = crossDomainMappingService.contextProvenance('fitness','food',mapping.workoutContext,mapping.reason);
+    assert.equal(provenance[0].sourceEvent, 'moderate');
+  }
+});
+
+test('music scoring uses music preferences without borrowing movie genre or mood settings', async () => {
+  const user = { id: 'music-preference-fields', email: 'music-fields@example.com', contentPreferences: {
+    favoriteGenres: ['documentary'], preferredMoods: ['tense'], musicGenres: ['pop'], musicMoods: ['calm'],
+  } };
+  await require('../src/models/userModel').createUser(user);
+  const feed = await contentRecommendationService.getContextualRecommendations(user, {
+    contextType: 'walking', timeOfDay: 'morning', nowDate: '2026-11-27T10:00:00Z', limit: 20, logImpressions: false,
+  });
+  assert.ok(feed.recommendations.some(item => item.mood === 'calm'));
+  assert.ok(feed.recommendations.some(item => item.genre === 'pop'));
+  for (const item of feed.recommendations) {
+    if (item.genre === 'pop') assert.equal(item.features.genreMatch, 1);
+    if (item.mood === 'calm') assert.equal(item.features.moodMatch, 1);
+  }
+});
+
+test('represented Media preferences distinguish matching metadata without treating unknown language as a match', async (t) => {
+  const user = { id: 'preference-mapping', email: 'mapping@example.com', contentPreferences: {} };
+  await require('../src/models/userModel').createUser(user);
+  const movies = [
+    { id: 'english-short', title: 'Short English', genre: 'comedy', mood: 'light', durationMinutes: 30, tags: ['eating'], metadata: { language: 'en', type: 'movie' } },
+    { id: 'hindi-long', title: 'Long Hindi', genre: 'documentary', mood: 'calm', durationMinutes: 90, tags: ['eating'], metadata: { language: 'hi', type: 'movie' } },
+    { id: 'unknown', title: 'Unknown', genre: 'drama', mood: 'tense', durationMinutes: 60, tags: ['eating'], metadata: { type: 'movie' } },
+  ];
+  const songs = ['calm', 'energetic'].map(mood => ({ id: mood, title: mood, genre: 'pop', mood, artist: 'Fixture', energy: mood === 'calm' ? 0.3 : 0.8, tempo: 110, durationSeconds: 180, tags: ['walking', 'workout'], metadata: { language: mood === 'calm' ? 'en' : 'hi' } }));
+  t.mock.method(candidateGenerationService, 'generateCandidates', async () => ({ groups: { movies, songs } }));
+  const get = async (preferences, contextType = 'eating') => {
+    user.contentPreferences = preferences;
+    return (await contentRecommendationService.getContextualRecommendations(user, {
+      contextType, timeOfDay: 'morning', deferImpressions: true,
+    })).recommendations;
+  };
+  for (const [language, matched, duration] of [['english', 'english-short', 30], ['hindi', 'hindi-long', 90]]) {
+    const rows = await get({ preferredLanguages: [language], typicalWatchTime: duration, favoriteGenres: ['comedy'], preferredMoods: ['light'], dislikedGenres: ['drama'] });
+    assert.equal(rows.find(x => x.id === matched).features.languageFit, 1);
+    assert.equal(rows.find(x => x.id !== matched && x.id !== 'unknown').features.languageFit, 0.35);
+    assert.equal(rows.find(x => x.id === 'unknown').features.languageFit, 0.5);
+    assert.equal(rows.find(x => x.id === matched).features.durationFit, 1);
+    assert.equal(rows.find(x => x.id === 'unknown').features.genreMatch, 0);
+    assert.equal(rows.find(x => x.id === 'english-short').features.genreMatch, 1);
+  }
+  for (const context of ['walking', 'workout']) {
+    const field = context === 'walking' ? 'walkingMusicPreference' : 'workoutMusicPreference';
+    for (const [preference, mood] of [['chill', 'calm'], ['high-energy', 'energetic']]) {
+      // Walking's public energetic value and workout's high-energy value map to the same mood family.
+      const value = context === 'walking' && preference === 'high-energy' ? 'energetic' : preference;
+      const rows = await get({ [field]: value }, context);
+      assert.equal(rows.find(x => x.mood === mood).features.moodMatch, 1);
+      assert.equal(rows.find(x => x.mood !== mood).features.moodMatch, 0.45);
+    }
+  }
+  for (const [language, match] of [['english', 'calm'], ['hindi', 'energetic']]) {
+    const rows = await get({ preferredLanguages: [language] }, 'walking');
+    assert.equal(rows.find(x => x.id === match).features.languageFit, 1);
+    assert.equal(rows.find(x => x.id !== match).features.languageFit, 0.35);
+  }
+});
+
+test('Fitness candidates respond to activity context and represented fitness goals change nutrition alignment', async () => {
+  const low = await candidateGenerationService.generateCandidates({ domain: 'fitness', context: { activityLevel: 0.1, activityType: 'walking', intensity: 'low' } });
+  const high = await candidateGenerationService.generateCandidates({ domain: 'fitness', context: { activityLevel: 0.9, activityType: 'cardio', intensity: 'high' } });
+  assert.notEqual(low.candidates[0].id, high.candidates[0].id);
+  const engine = require('../src/services/recommendationEngine');
+  const meal = { name: 'Fixture meal', nutrition: { calories: 650, protein: 55, carbs: 50, fats: 10, fiber: 5 } };
+  const gain = engine.scoreCandidate(meal, { user: { preferences: { fitnessGoal: 'gain-muscle' } } });
+  const lose = engine.scoreCandidate(meal, { user: { preferences: { fitnessGoal: 'lose-weight' } } });
+  assert.notEqual(gain.features.goalAlignment, lose.features.goalAlignment);
+});
+
+test('unavailable Media candidates return empty labeled results rather than invented personalized scores', async (t) => {
+  const user = { id: 'unavailable-media', email: 'unavailable@example.com' };
+  await require('../src/models/userModel').createUser(user);
+  const provider = t.mock.method(candidateGenerationService, 'generateCandidates', async () => { throw Object.assign(Error('provider unavailable'), { code: 'PROVIDER_UNAVAILABLE' }); });
+  const result = await contentRecommendationService.getUnifiedRecommendations(user);
+  assert.deepEqual(result.movies, []);
+  assert.deepEqual(result.songs, []);
+  assert.deepEqual(result.availability, { movies: 'unavailable', songs: 'unavailable' });
+  assert.equal((await bandit.getPolicy(user.id, 'media')).updateCount, 0);
+  provider.mock.mockImplementation(async () => { throw Error('generation failed'); });
+  const failed = await contentRecommendationService.getUnifiedRecommendations(user);
+  assert.deepEqual(failed.availability, { movies: 'failed', songs: 'failed' });
+  assert.deepEqual(failed.movies, []);
+  provider.mock.mockImplementation(async () => ({ candidates: [], context: {}, groups: {} }));
+  const empty = await contentRecommendationService.getUnifiedRecommendations(user);
+  assert.deepEqual(empty.availability, { movies: 'empty', songs: 'empty' });
+});
+
+test('server fallbacks provide no invented scores, activity totals, or unchecked dietary candidates', async () => {
+  const fallback = require('../src/services/fallbackReliabilityService');
+  const dashboard = fallback.getDashboardFallback({ firstName: 'Test', allergies: ['peanut'], preferences: { preferredDiet: 'vegan' } });
+  assert.deepEqual(dashboard.today, {});
+  assert.deepEqual(dashboard.recommendedForRemainingDay.restaurantOptions, []);
+  assert.deepEqual(dashboard.recommendedForRemainingDay.recipes, []);
+  assert.deepEqual(dashboard.recommendedForRemainingDay.mealBuilder, []);
+  assert.equal(dashboard.aiInsights.confidencePct, null);
+  const content = await fallback.getContentFallback();
+  assert.deepEqual(content.movies, []);
+  assert.deepEqual(content.songs, []);
+  const foods = await foodDataProvider.getFoods({ limit: 500 });
+  assert.ok(foods.length > 0);
+  assert.ok(foods.every(food => !/-(pre|post)$/.test(food.id)));
+});
+
+test('generic ranked candidates preserve genuine zero relevance and never synthesize scores from rank', async (t) => {
+  const user = { id: 'missing-base', email: 'missing-base@example.com' };
+  await require('../src/models/userModel').createUser(user);
+  t.mock.method(candidateGenerationService, 'generateCandidates', async () => ({ candidates: [
+    { id: 'unknown' }, { id: 'zero', relevance: 0 },
+  ] }));
+  const ranked = await require('../src/services/recommendationService').getDomainRecommendations({ domain: 'fitness', user });
+  assert.deepEqual(ranked.map(item => item.id), ['zero']);
+  assert.equal(ranked[0].scoreTrace.baseScore, 0);
+  assert.equal(ranked[0].fitScore, 0);
+});
+
+test('live Food ranking preserves missing nutrition instead of rewarding zero calories or macros', async (t) => {
+  const user = { id: 'missing-nutrition-route', email: 'missing-nutrition@example.com', preferences: { preferredDiet: 'vegan', fitnessGoal: 'lose-weight' } };
+  await require('../src/models/userModel').createUser(user);
+  const meal = { id: 'unknown-nutrition', title: 'Unknown nutrition', nutrition: { calories: null, protein: null, carbs: null, fats: null, fiber: null, dietTags: ['vegan'] }, ingredients: ['rice'], tags: [], metadata: { dietTags: ['vegan'] } };
+  t.mock.method(candidateGenerationService, 'generateCandidates', async () => ({ candidates: [meal], groups: { meals: [meal] } }));
+  const rows = await require('../src/services/recommendationService').rankFoodRecommendations(user, { remaining: { calories: -100, protein: 0, carbs: 0, fats: 0 } });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].nutrition.calories, null);
+  assert.equal(rows[0].nutrition.fats, null);
+  assert.equal(rows[0].recommendation.features.calorieFit, 0);
+  assert.equal(rows[0].recommendation.features.macroMatch, 0);
+  const features = require('../src/services/recommendationEngine').scoreCandidate({ nutrition: {} }, { user, remainingNutrition: { calories: -100 } }).features;
+  assert.equal(features.goalAlignment, 0);
+});
+
+test('controlled adaptive ablation learns contrasting feedback with fixed candidates and remains stable after repeated updates', async () => {
+  const users = require('../src/models/userModel');
+  const candidates = [
+    { id: 'relevant', recommendation: { confidence: 0.5, features: { preferenceFit: 1, macroFit: 1, contextFit: 1 } } },
+    { id: 'other', recommendation: { confidence: 0.55, features: { preferenceFit: 0, macroFit: 0, contextFit: 0 } } },
+  ];
+  const baseOrder = [...candidates].sort((a, b) => b.recommendation.confidence - a.recommendation.confidence).map(x => x.id);
+  assert.deepEqual(baseOrder, ['other', 'relevant']);
+  const evidence = [];
+  for (const domain of ['food', 'media']) {
+    const userId = `ablation-${domain}`;
+    await users.createUser({ id: userId, email: `${userId}@example.com` });
+    for (let i = 0; i < 12; i++) {
+      const ranked = bandit.rankCandidatesWithBandit(candidates, { domain, policyState: await bandit.getPolicy(userId, domain) });
+      const item = ranked.find(x => x.id === (i % 2 ? 'other' : 'relevant'));
+      await bandit.logImpressions(userId, domain, [item]);
+      const payload = { domain, itemId: item.id, recommendationEventId: item.recommendation.recommendationEventId, action: i % 2 ? 'not_interested' : 'selected' };
+      await bandit.applyFeedback(userId, payload);
+      await bandit.applyFeedback(userId, payload);
+    }
+    const state = await bandit.getPolicy(userId, domain);
+    assert.equal(state.updateCount, 12);
+    assert.equal((await bandit.getPolicy(userId, domain === 'food' ? 'media' : 'food')).updateCount, 0);
+    const adaptive = bandit.rankCandidatesWithBandit(candidates, { domain, policyState: state });
+    assert.equal(adaptive[0].id, 'relevant');
+    evidence.push({ domain, baseRank: 2, adaptiveRank: 1, scores: adaptive.map(x => ({ id: x.id, exploitation: x.recommendation.bandit.exploitation, fit: x.fitScore, utility: x.rankingUtility })) });
+  }
+  const state = bandit.initialState();
+  const x = bandit.candidateFeatures(candidates[0]).vector;
+  const norm = x.reduce((s, v) => s + v * v, 0);
+  let rewardTotal = 0;
+  for (let i = 0; i < 1000; i++) {
+    const reward = i < 750 ? 1 : -1;
+    rewardTotal += reward;
+    state.A = state.A.map((row, j) => row.map((v, k) => v + x[j] * x[k]));
+    state.b = state.b.map((v, j) => v + reward * x[j]);
+    state.updateCount++;
+  }
+  const result = bandit.rankCandidatesWithBandit([candidates[0]], { policyState: state })[0];
+  assert.ok(Math.abs(result.recommendation.bandit.exploitation - rewardTotal * norm / (1 + 1000 * norm)) < 1e-10);
+  console.log('CONTROLLED_ADAPTIVE_ABLATION', JSON.stringify(evidence));
+});
+
 test('compact impression storage preserves queued writes, isolated reads, and fresh-process durability', async () => {
   const { DataStore } = require('../src/models/dataStore');
   const file = path.join(testDir, 'compact-impressions.json');
@@ -38,6 +373,15 @@ test('compact impression storage preserves queued writes, isolated reads, and fr
   assert.equal((await store.readData()).recommendationInteractions.length, 12);
   const reopened = new DataStore(file, { compact: true });
   assert.deepEqual(await reopened.readData(), await store.readData());
+  const projected = await store.readData(['recommendationInteractions']);
+  assert.deepEqual(Object.keys(projected), ['recommendationInteractions']);
+  projected.recommendationInteractions.length = 0;
+  assert.equal((await store.readData(['recommendationInteractions'])).recommendationInteractions.length, 12);
+  await store.transaction(async () => {
+    const view = await store.readData(['recommendationInteractions']);
+    view.recommendationInteractions.length = 0;
+    assert.equal((await store.readData()).recommendationInteractions.length, 12);
+  });
   await assert.rejects(fs.access(`${file}.tmp`));
   await assert.rejects(store.updateData(() => { throw new Error('aborted write'); }), /aborted/);
   assert.equal((await reopened.readData()).recommendationInteractions.length, 12);
@@ -198,6 +542,7 @@ test('Food and Media HTTP feedback retain impression IDs and policy state across
   const suppressed = await request('/api/food/recommendations?limit=20', { headers: freshHeaders });
   assert.ok(!suppressed.json.data.recommendations.some(item => item.id === target.id));
   const content = await request('/api/content/recommendations?contextType=workout&activityType=running&durationMinutes=20&intensity=intense&musicPreference=rock', { headers });
+  assert.ok([...content.json.data.movies, ...content.json.data.songs].every(item => /demo catalog|estimates/.test(item.metadataNotice)));
   assert.equal(content.response.status, 200);
   for (const item of [...content.json.data.movies, ...content.json.data.songs]) {
     assert.ok(item.recommendation?.recommendationEventId);
@@ -700,7 +1045,7 @@ test('session intent changes the current food ranking without adding learned his
   assert.deepEqual(foodProfile.preferenceAffinities.items, []);
 });
 
-test('current-session diet request takes precedence over the stored candidate diet', async () => {
+test('current-session diet request cannot weaken the stored strict diet', async () => {
   const originalGetFoods = foodDataProvider.getFoods;
   let requestedDiet;
   foodDataProvider.getFoods = async (options) => {
@@ -714,7 +1059,14 @@ test('current-session diet request takes precedence over the stored candidate di
       context: { preferredDiet: 'veg', intent: 'eat_in' },
       poolSize: 1,
     });
-    assert.equal(requestedDiet, 'veg');
+    assert.equal(requestedDiet, 'vegan');
+    await candidateGenerationService.generateCandidates({
+      domain: 'food',
+      user: { preferences: { preferredDiet: 'veg' } },
+      context: { preferredDiet: 'vegan', intent: 'eat_in' },
+      poolSize: 1,
+    });
+    assert.equal(requestedDiet, 'vegan');
   } finally {
     foodDataProvider.getFoods = originalGetFoods;
   }

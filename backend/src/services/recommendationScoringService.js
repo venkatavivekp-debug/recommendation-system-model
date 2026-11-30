@@ -112,6 +112,7 @@ function macroValue(nutrition = {}, macroFocus = '') {
     return toNumber(nutrition.carbs, 0) / 80;
   }
   if (focus === 'fats') {
+    if (nutrition.fats === undefined || nutrition.fats === null || nutrition.fats === '' || !Number.isFinite(Number(nutrition.fats))) return 0;
     return 1 - Math.min(toNumber(nutrition.fats, 0) / 45, 1);
   }
   if (focus === 'fiber') {
@@ -120,7 +121,8 @@ function macroValue(nutrition = {}, macroFocus = '') {
   return (
     toNumber(nutrition.protein, 0) / 45 +
     toNumber(nutrition.fiber, 0) / 12 +
-    (1 - Math.min(toNumber(nutrition.fats, 0) / 50, 1))
+    (nutrition.fats === undefined || nutrition.fats === null || nutrition.fats === '' || !Number.isFinite(Number(nutrition.fats))
+      ? 0 : 1 - Math.min(toNumber(nutrition.fats, 0) / 50, 1))
   ) / 3;
 }
 

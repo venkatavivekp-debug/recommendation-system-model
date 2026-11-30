@@ -321,6 +321,7 @@ function projectTrusted(item) {
 
 function projectProviderFood(item) {
   return {
+    dietTags: Array.isArray(item.dietTags) ? item.dietTags : [],
     foodName: item.foodName,
     brand: item.brand || null,
     servingSize: item.servingSize || '1 serving',
@@ -488,6 +489,7 @@ function formatLookupResponse(item, allergies = []) {
     ingredientNotes: withWarnings.ingredientNotes || '',
     allergyWarnings: withWarnings.allergyWarnings,
     sourceType: withWarnings.sourceType,
+    dietTags: Array.isArray(withWarnings.dietTags) ? withWarnings.dietTags : [],
   };
 }
 
@@ -514,7 +516,10 @@ async function lookupFood({ query, brand, allergies = [] }) {
   return formatLookupResponse(fallbackFromQuery(query, brand), allergies);
 }
 
-async function globalSearchFoods({ query, allergies = [], limit = 8 }) {
+async function globalSearchFoods({ query, allergies = [], preferredDiet, limit = 8 }) {
+  const eligible = item => !item.allergyWarnings.length &&
+    (!['veg', 'vegan'].includes(preferredDiet) || item.dietTags.includes(preferredDiet) ||
+      (preferredDiet === 'veg' && item.dietTags.includes('vegan')));
   const normalizedLimit = Math.max(1, Math.min(limit, 20));
   const providerPool = await foodDataProvider.getFoods({
     query,
@@ -528,7 +533,8 @@ async function globalSearchFoods({ query, allergies = [], limit = 8 }) {
     .filter((entry) => entry.score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, normalizedLimit * 8)
-    .map((entry) => formatLookupResponse(projectProviderFood(entry.item), allergies));
+    .map((entry) => formatLookupResponse(projectProviderFood(entry.item), allergies))
+    .filter(eligible);
 
   const dedupeByName = (items = []) => {
     const deduped = [];
@@ -555,15 +561,10 @@ async function globalSearchFoods({ query, allergies = [], limit = 8 }) {
     .filter((item) => item.score > 0)
     .sort((a, b) => b.score - a.score)
     .slice(0, normalizedLimit)
-    .map((entry) => formatLookupResponse(entry.item, allergies));
+    .map((entry) => formatLookupResponse(entry.item, allergies))
+    .filter(eligible);
 
   const merged = [...providerMatches, ...trustedMatches];
-
-  const fallback = formatLookupResponse(fallbackFromQuery(query), allergies);
-
-  if (!merged.some((item) => normalizeText(item.foodName) === normalizeText(fallback.foodName))) {
-    merged.push(fallback);
-  }
 
   const deduped = dedupeByName(merged);
 

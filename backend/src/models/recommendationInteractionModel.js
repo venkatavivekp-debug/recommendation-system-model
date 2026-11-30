@@ -39,7 +39,7 @@ async function findInteraction(userId, id) {
   const impressions = await impressionStore.readData();
   const found = (impressions.recommendationInteractions || []).find(row => row.userId === userId && row.id === id);
   if (found) return found;
-  const data = await dataStore.readData();
+  const data = await dataStore.readData(['recommendationInteractions']);
   return (data.recommendationInteractions || []).find(row => row.userId === userId && row.id === id) || null;
 }
 
@@ -73,7 +73,7 @@ async function listInteractionsByUser(userId, limit = 500, { feedbackOnly = fals
       .lean();
   }
 
-  const data = await dataStore.readData();
+  const data = await dataStore.readData(['recommendationInteractions']);
   return (data.recommendationInteractions || [])
     .filter((row) => row.userId === userId)
     .filter((row) => !feedbackOnly || actions.includes(row.action))
@@ -90,7 +90,7 @@ async function listAllInteractions(limit = 5000) {
       .lean();
   }
 
-  const data = await dataStore.readData();
+  const data = await dataStore.readData(['recommendationInteractions']);
   return (data.recommendationInteractions || [])
     .slice()
     .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))

@@ -261,11 +261,7 @@ export default function FoodScanPanel({ lat, lng, radius }) {
             const links = buildRestaurantLinks(option)
             const restaurantFallback = fallbackArtwork('restaurant')
             const foodFallback = fallbackArtwork('food')
-            const confidence = matchPercent(
-              option.recommendation?.confidencePct,
-              option.recommendation?.confidence,
-              option.recommendation?.score
-            )
+            const confidence = matchPercent(option)
             const tags = foodTags(option, option.nutrition)
             const adaptiveNote = foodAdaptiveLabel(option, index === 0)
             return (
@@ -304,10 +300,10 @@ export default function FoodScanPanel({ lat, lng, radius }) {
                 <div className="badge-row insight-tags">
                   {tags.map((tag) => <span className="pill" key={`${option.placeId || option.name}-${tag}`}>{tag}</span>)}
                 </div>
-                <div className="confidence-meter" aria-label={`Recommendation fit score ${confidence} out of 100`}>
-                  <span>Fit score {confidence}/100</span>
+                <div className="confidence-meter">
+                  <span>{confidence === null ? 'Fit unavailable' : `Fit score ${confidence}/100`}</span>
                   <span className="confidence-track">
-                    <span className="confidence-fill" style={{ width: `${confidence}%` }} />
+                    <span className="confidence-fill" style={{ width: `${confidence ?? 0}%` }} />
                   </span>
                 </div>
                 {option.recommendation?.reason || option.recommendation?.message ? (

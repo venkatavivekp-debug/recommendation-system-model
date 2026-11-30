@@ -45,10 +45,9 @@ const getRecommendations = asyncHandler(async (req, res) => {
   } catch (_error) {
     if (_error.code === 'INVALID_POLICY_STATE') throw _error;
     data = await fallbackReliabilityService.getContentFallback(req.auth.userId, contextType);
-    const policyState = await bandit.getPolicy(req.auth.userId, 'media');
-    for (const key of ['movies', 'songs']) {
-      data[key] = bandit.rankCandidatesWithBandit(data[key] || [], { domain: 'media', policyState });
-    }
+    const unavailable = _error.message === 'content-timeout' ||
+      ['PROVIDER_UNAVAILABLE', 'ETIMEDOUT', 'ECONNREFUSED', 'ENOTFOUND'].includes(_error.code);
+    data.availability = { movies: unavailable ? 'unavailable' : 'failed', songs: unavailable ? 'unavailable' : 'failed' };
   }
 
   // Persist only the final response, including timeout fallbacks, before returning IDs.

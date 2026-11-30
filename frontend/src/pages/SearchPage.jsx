@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import BackButton from '../components/BackButton'
 import ErrorAlert from '../components/ErrorAlert'
@@ -38,6 +38,7 @@ function getDefaultDiet(user) {
 }
 
 export default function SearchPage() {
+  const globalSearchRequest = useRef(0)
   const navigate = useNavigate()
   const { user } = useAuth()
 
@@ -87,6 +88,7 @@ export default function SearchPage() {
       const data = await searchFood(payload)
 
       const navigationState = {
+        userId: user.id,
         search: data,
         request: payload,
         origin: {
@@ -169,6 +171,7 @@ export default function SearchPage() {
   }, [handleUseMyLocation])
 
   const runGlobalSearch = useCallback(async ({ query, silent = false, forceRefresh = false }) => {
+    const request = ++globalSearchRequest.current
     const trimmed = String(query || '').trim()
     if (!trimmed) {
       setGlobalResults([])
@@ -183,13 +186,15 @@ export default function SearchPage() {
     try {
       setIsGlobalSearching(true)
       const data = await searchAnyFood({ query: trimmed }, { forceRefresh })
+      if (request !== globalSearchRequest.current) return
       setGlobalResults(data.results || [])
     } catch (apiError) {
+      if (request !== globalSearchRequest.current) return
       if (!silent) {
         setError(normalizeApiError(apiError))
       }
     } finally {
-      setIsGlobalSearching(false)
+      if (request === globalSearchRequest.current) setIsGlobalSearching(false)
     }
   }, [])
 
@@ -211,7 +216,9 @@ export default function SearchPage() {
 
   useEffect(() => {
     if (!debouncedGlobalKeyword || debouncedGlobalKeyword.length < 2) {
+      globalSearchRequest.current += 1
       setGlobalResults([])
+      setIsGlobalSearching(false)
       return
     }
 

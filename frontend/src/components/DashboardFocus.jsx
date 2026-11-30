@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import FeedbackActions from './FeedbackActions'
 import ImageWithFallback from './ImageWithFallback'
 import SongRecommendationCard from './SongRecommendationCard'
-import { fallbackArtwork } from '../utils/recommendationDisplay'
+import { fallbackArtwork, matchPercent } from '../utils/recommendationDisplay'
 
 export default function DashboardFocus({
   firstName,
@@ -56,7 +56,7 @@ export default function DashboardFocus({
 
       <div className="dashboard-focus-columns">
         <div>
-          <h3>For your recovery</h3>
+          <h3>{workout ? 'For your recovery' : 'Food for your day'}</h3>
           {meals.map((item, index) => (
             <article className="dashboard-pick" key={item.id || `${item.name}-${index}`}>
               <div className="dashboard-pick-main">
@@ -69,8 +69,8 @@ export default function DashboardFocus({
                 <div className="dashboard-pick-copy">
                   <strong>{item.foodName || item.name}</strong>
                   <span>{item.cuisineType || 'Balanced option'}{item.nutrition?.calories ? ` · ${item.nutrition.calories} kcal` : ''}</span>
-                  {item.nutrition ? <div className="macro-chips"><span>Protein {item.nutrition.protein}g</span><span>Carbs {item.nutrition.carbs}g</span></div> : null}
-                  {item.recommendation?.confidencePct ? <span>Fit score {Math.round(item.recommendation.confidencePct)}/100</span> : null}
+                  {item.nutrition ? <div className="macro-chips"><span>Protein {item.nutrition.protein == null ? 'unavailable' : `${item.nutrition.protein}g`}</span><span>Carbs {item.nutrition.carbs == null ? 'unavailable' : `${item.nutrition.carbs}g`}</span></div> : null}
+                  <span>{matchPercent(item) === null ? 'Fit unavailable' : `Fit score ${matchPercent(item)}/100`}</span>
                   {item.recommendation?.reason ? <span>{item.recommendation.reason}</span> : null}
                 </div>
               </div>

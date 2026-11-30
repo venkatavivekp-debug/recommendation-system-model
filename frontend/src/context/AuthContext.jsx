@@ -1,5 +1,5 @@
 import { createContext, useCallback, useEffect, useMemo, useState } from 'react'
-import { getLocalItem, removeLocalItem, setLocalItem } from '../utils/storage'
+import { clearRecommendationSession, getLocalItem, removeLocalItem, setLocalItem } from '../utils/storage'
 import { SESSION_INVALIDATED_EVENT } from '../services/api/session'
 
 const AuthContext = createContext(null)
@@ -35,6 +35,7 @@ export function AuthProvider({ children }) {
   }, [])
 
   const login = useCallback(({ token: nextToken, user: nextUser }) => {
+    clearRecommendationSession()
     setLocalItem('recommendation_model_token', nextToken)
     setLocalItem('recommendation_model_user', JSON.stringify(nextUser))
     setToken(nextToken)
@@ -42,6 +43,7 @@ export function AuthProvider({ children }) {
   }, [])
 
   const logout = useCallback(() => {
+    clearRecommendationSession()
     removeLocalItem('recommendation_model_token')
     removeLocalItem('recommendation_model_user')
     setToken('')

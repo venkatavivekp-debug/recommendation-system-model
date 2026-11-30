@@ -43,11 +43,7 @@ export default function SearchResultCard({ result, onFeedback, isTopRecommendati
   const restaurantFallback = fallbackArtwork('restaurant')
   const foodFallback = fallbackArtwork('food')
   const links = buildLinks(result)
-  const confidence = matchPercent(
-    result.recommendation?.confidencePct,
-    result.recommendation?.confidence,
-    result.recommendation?.score
-  )
+  const confidence = matchPercent(result)
   const tags = foodTags(result, result.nutrition)
   const adaptiveNote = foodAdaptiveLabel(result, isTopRecommendation, { usePreferenceFactor: true })
 
@@ -117,10 +113,10 @@ export default function SearchResultCard({ result, onFeedback, isTopRecommendati
           </div>
         ) : null}
         <p>{result.recommendation?.reason || result.recommendation?.message || 'Balanced option for your current settings.'}</p>
-        <div className="confidence-meter" aria-label={`Recommendation fit score ${confidence} out of 100`}>
-          <span>Fit score {confidence}/100</span>
+        <div className="confidence-meter">
+          <span>{confidence === null ? 'Fit unavailable' : `Fit score ${confidence}/100`}</span>
           <span className="confidence-track">
-            <span className="confidence-fill" style={{ width: `${confidence}%` }} />
+            <span className="confidence-fill" style={{ width: `${confidence ?? 0}%` }} />
           </span>
         </div>
         {result.recommendation?.scoreTrace || result.recommendation?.factors || result.recommendation?.topFeatures?.length ? (

@@ -10,6 +10,7 @@ import { sendFoodFeedback } from '../services/api/foodApi'
 import { normalizeApiError } from '../services/api/client'
 import { getSessionItem, setSessionItem } from '../utils/storage'
 import { searchFood } from '../services/api/searchApi'
+import useAuth from '../hooks/useAuth'
 
 function getStoredSearchState() {
   const raw =
@@ -44,9 +45,13 @@ function buildPreferenceSummary(context) {
 }
 
 export default function ResultsPage() {
+  const { user } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
-  const state = useMemo(() => location.state || getStoredSearchState(), [location.state])
+  const state = useMemo(() => {
+    const cached = location.state || getStoredSearchState()
+    return cached?.userId === user?.id ? cached : null
+  }, [location.state, user?.id])
   const [status, setStatus] = useState('')
   const [error, setError] = useState('')
   const [hiddenResultIds, setHiddenResultIds] = useState([])
@@ -130,18 +135,20 @@ export default function ResultsPage() {
       setError('')
       let refreshFailed = false
       if (state.request) {
+        const refresh = ++requests.current.refresh
         try {
           setRefreshing(true)
           const updated = { ...state, search: await searchFood(state.request) }
-          if (page !== requests.current.page) return
+          if (page !== requests.current.page || refresh !== requests.current.refresh) return
           setSessionItem('contextfit_last_search', JSON.stringify(updated))
           navigate('/results', { state: updated, replace: true })
           setHiddenResultIds([])
           setHiddenContentIds([])
         } catch {
+          if (refresh !== requests.current.refresh) return
           refreshFailed = true
         } finally {
-          setRefreshing(false)
+          if (refresh === requests.current.refresh) setRefreshing(false)
         }
       }
       setStatus(refreshFailed ? 'Choice saved. Refresh recommendations to load the updated list.' : action === 'not_interested' ? 'Got it. Showing a replacement.' : `${action === 'save' ? 'Saved' : action === 'selected' ? 'Selected' : 'Helpful'}. Recommendations updated.`)
@@ -196,19 +203,22 @@ export default function ResultsPage() {
       setError('')
       let refreshFailed = false
       if (state.request) {
+        const refresh = ++requests.current.refresh
         try {
           const updated = { ...state, search: await searchFood(state.request) }
-          if (page !== requests.current.page) return
+          if (page !== requests.current.page || refresh !== requests.current.refresh) return
           setSessionItem('contextfit_last_search', JSON.stringify(updated))
           navigate('/results', { state: updated, replace: true })
           setHiddenContentIds([])
           setHiddenResultIds([])
         } catch {
+          if (refresh !== requests.current.refresh) return
           refreshFailed = true
         }
       }
       setStatus(refreshFailed ? 'Choice saved. Refresh recommendations to load the updated list.' : action === 'not_interested' ? 'Got it. Showing a replacement.' : `${action === 'save' ? 'Saved' : action === 'selected' ? 'Selected' : 'Helpful'}. Recommendations updated.`)
     } catch (apiError) {
+      if (page !== requests.current.page) return
       if (action === 'not_interested') setHiddenContentIds((prev) => prev.filter((itemId) => itemId !== id))
       const message = normalizeApiError(apiError)
       setError(message)

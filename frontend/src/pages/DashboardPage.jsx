@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import CalendarMonthView from '../components/CalendarMonthView'
 import DashboardFocus from '../components/DashboardFocus'
@@ -94,6 +94,7 @@ function ingredientLine(item) {
 }
 
 export default function DashboardPage() {
+  const requests = useRef({ dashboard: 0, food: 0, content: 0 })
   const navigate = useNavigate()
   const { user } = useAuth()
   const [dashboard, setDashboard] = useState(null)
@@ -152,6 +153,7 @@ export default function DashboardPage() {
   })
 
   const loadDashboard = useCallback(async () => {
+    const request = ++requests.current.dashboard
     setLoading(true)
 
     try {
@@ -160,19 +162,21 @@ export default function DashboardPage() {
       })
 
       const data = await Promise.race([fetchDashboardSummary(), timeoutPromise])
+      if (request !== requests.current.dashboard) return null
       if (!data || typeof data !== 'object') {
         throw new Error('Dashboard payload was empty')
       }
 
       setDashboard(data)
-      setError('')
+      setError(data.fallbackUsed === true ? 'Live dashboard data is unavailable. Try refreshing.' : '')
       return data
     } catch {
+      if (request !== requests.current.dashboard) return null
       setDashboard(getFallbackDashboard())
       setError('Unable to load live dashboard data. Showing fallback dashboard.')
       return getFallbackDashboard()
     } finally {
-      setLoading(false)
+      if (request === requests.current.dashboard) setLoading(false)
     }
   }, [])
 
@@ -187,9 +191,11 @@ export default function DashboardPage() {
   }, [])
 
   const loadFoodRecommendations = useCallback(async () => {
+    const request = ++requests.current.food
     setIsFoodLoading(true)
     try {
       const data = await fetchFoodRecommendations({ limit: 5 })
+      if (request !== requests.current.food) return null
       setFoodFeed({
         recommendations: Array.isArray(data?.recommendations) ? data.recommendations : [],
         context: data?.context || null,
@@ -199,15 +205,17 @@ export default function DashboardPage() {
         context: data?.context || null,
       }
     } catch (apiError) {
+      if (request !== requests.current.food) return null
       setFoodFeed({ recommendations: [], context: null })
       setError(normalizeApiError(apiError))
       return null
     } finally {
-      setIsFoodLoading(false)
+      if (request === requests.current.food) setIsFoodLoading(false)
     }
   }, [])
 
   const loadContent = useCallback(async (summary) => {
+    const request = ++requests.current.content
     setIsContentLoading(true)
     setContentError('')
 
@@ -229,9 +237,11 @@ export default function DashboardPage() {
         setTimeout(() => reject(new Error('timeout')), 3500)
       })
       const data = await Promise.race([fetchContentRecommendations(params), timeoutPromise])
+      if (request !== requests.current.content) return null
       setContentFeed({
         movies: Array.isArray(data?.movies) ? data.movies : [],
         songs: Array.isArray(data?.songs) ? data.songs : [],
+        availability: data?.availability,
       })
       setContentLearning(data?.learning || null)
       return {
@@ -239,6 +249,7 @@ export default function DashboardPage() {
         songs: Array.isArray(data?.songs) ? data.songs : [],
       }
     } catch (apiError) {
+      if (request !== requests.current.content) return null
       const fallbackFeed = getFallbackContentFeed()
       setContentFeed({
         movies: Array.isArray(fallbackFeed.movies) ? fallbackFeed.movies : [],
@@ -248,7 +259,7 @@ export default function DashboardPage() {
       setContentError(normalizeApiError(apiError))
       return null
     } finally {
-      setIsContentLoading(false)
+      if (request === requests.current.content) setIsContentLoading(false)
     }
   }, [])
 
@@ -267,6 +278,7 @@ export default function DashboardPage() {
 
   const loadInitial = useCallback(async () => {
     const summary = await loadDashboard()
+    if (!summary) return
 
     const sideResults = await Promise.allSettled([
       loadCalendarMeta(),
@@ -283,7 +295,13 @@ export default function DashboardPage() {
   }, [loadCalendarMeta, loadContent, loadDashboard, loadFoodRecommendations, loadSavedContent])
 
   useEffect(() => {
+    const currentRequests = requests.current
     loadInitial()
+    return () => {
+      currentRequests.dashboard += 1
+      currentRequests.food += 1
+      currentRequests.content += 1
+    }
   }, [loadInitial])
 
   useEffect(() => {
@@ -1064,11 +1082,7 @@ export default function DashboardPage() {
               {topRestaurantOptions.length ? (
                 <ul className="activity-list">
                   {topRestaurantOptions.map((item, index) => {
-                    const confidence = matchPercent(
-                      item.recommendation?.confidencePct,
-                      item.recommendation?.confidence,
-                      item.recommendation?.score
-                    )
+                    const confidence = matchPercent(item)
                     const tags = foodTags(item, item.nutritionEstimate)
                     const adaptiveNote = foodAdaptiveLabel(item, index === 0)
 
@@ -1114,10 +1128,10 @@ export default function DashboardPage() {
                       <div className="badge-row insight-tags">
                         {tags.map((tag) => <span className="pill" key={`${item.name}-${tag}`}>{tag}</span>)}
                       </div>
-                      <div className="confidence-meter" aria-label={`Recommendation fit score ${confidence} out of 100`}>
-                        <span>Fit score {confidence}/100</span>
+                      <div className="confidence-meter">
+                        <span>{confidence === null ? 'Fit unavailable' : `Fit score ${confidence}/100`}</span>
                         <span className="confidence-track">
-                          <span className="confidence-fill" style={{ width: `${confidence}%` }} />
+                          <span className="confidence-fill" style={{ width: `${confidence ?? 0}%` }} />
                         </span>
                       </div>
                       {(item.recommendation?.reason || item.recommendation?.message) ? (
@@ -1461,7 +1475,11 @@ export default function DashboardPage() {
                 <p className="muted">
                   {contentError
                     ? `Content service unavailable: ${contentError}`
-                    : 'No movie suggestions are available right now.'}
+                    : contentFeed.availability?.movies === 'unavailable'
+                      ? 'Movie service unavailable. Try again later.'
+                      : contentFeed.availability?.movies === 'failed'
+                        ? 'Movie recommendation generation failed. Try again.'
+                        : 'No eligible movie recommendations for this context.'}
                 </p>
               )}
 
@@ -1486,7 +1504,11 @@ export default function DashboardPage() {
                 <p className="muted">
                   {contentError
                     ? `Content service unavailable: ${contentError}`
-                    : 'No song suggestions are available right now.'}
+                    : contentFeed.availability?.songs === 'unavailable'
+                      ? 'Music service unavailable. Try again later.'
+                      : contentFeed.availability?.songs === 'failed'
+                        ? 'Music recommendation generation failed. Try again.'
+                        : 'No eligible music recommendations for this context.'}
                 </p>
               )}
             </>

@@ -43,7 +43,7 @@ On the expanded 7,016-user seed-42 benchmark, no A/B/C model wins consistently a
 
 Exact expanded seed-42 P@10, R@10, nDCG@10, checkpoint, parameter, runtime, and memory values are in the [canonical result table](research/results/final_study/final_results_seed42.csv). The experiment records and provenance are in [FINAL_STUDY.md](research/FINAL_STUDY.md).
 
-The separate [controlled extension](research/CONTROLLED_EXTENSION.md) reuses A/B/C seed 42 and adds seeds 43/44 plus a matched BPR-MF baseline at seeds 42/43/44. C exceeds A's macro nDCG@10 directionally in all three seeds, but the per-seed macro C-A paired-user intervals include zero; definitive statistical superiority is not established. Naive sharing B remains inconsistent. Independent NeuMF A exceeds BPR's three-seed mean on all three macro ranking metrics under this benchmark. Media remains near a Top-10 retrieval floor, with only rare hits across seeds. The original study, D/D_FIXED, and live application remain unchanged.
+The separate [controlled extension](research/CONTROLLED_EXTENSION.md) reuses A/B/C seed 42 and adds seeds 43/44 plus a matched BPR-MF baseline at seeds 42/43/44. C exceeds A's macro nDCG@10 directionally in all three seeds, but the per-seed macro C-A paired-user intervals include zero; definitive statistical superiority is not established. Naive sharing B remains inconsistent. Independent NeuMF A exceeds BPR's three-seed mean on all three macro ranking metrics under this benchmark. Media remains near a Top-10 retrieval floor, with only rare hits across seeds. The extension did not change the original study, D/D_FIXED, or live application; the application stabilization described below is separate engineering work.
 
 ## Final Figures
 
@@ -59,7 +59,7 @@ Train-only activity correlations were modest (Spearman 0.098–0.144), all cross
 
 ## Live Application
 
-The React/Vite frontend and Node/Express backend support food and restaurant discovery, workout-context recommendations, media suggestions, and user-specific Select/Save/Helpful/Not Interested feedback. Feedback persists and successful actions refresh rankings. Restaurant candidates can come from live OSM/Overpass or configured Google discovery, with local fallback data; nutrition and some media attributes remain estimates or illustrative metadata.
+The React/Vite frontend and Node/Express backend support food and restaurant discovery, workout-context recommendations, media suggestions, and user-specific Select/Save/Helpful/Not Interested feedback. With the supported single-process JSON adapter, feedback persists and successful actions refresh rankings. The Mongo adapter rejects affected feedback/save operations before mutation, as described below. Restaurant candidates can come from live OSM/Overpass or configured Google discovery, with local catalog data. Known dietary/allergy conflicts are excluded; unknown information is not verified safe. Estimated and simulated Media attributes are labeled, and unavailable recommendation services return explicit empty/failure states rather than fabricated Fit scores.
 
 ### Adaptive Core v1
 
@@ -75,11 +75,12 @@ uncertainty = sqrt(x^T solve(A, x))
 exploration = min(0.08, 0.08 * uncertainty)
 banditScore = exploitation + exploration
 finalScore = baseScore + 0.25 * exploitation + exploration
+Fit = 100 * clip(baseScore + 0.25 * exploitation, 0, 1)
 
 On eligible explicit feedback: A += x x^T; b += reward * x
 ```
 
-Cholesky solves avoid storing a matrix inverse. Features have norm at most one, so valid ridge/outer-product state already bounds the exploration term. Malformed, asymmetric, non-positive-definite or nonfinite policy state fails closed rather than silently erasing learning. Final ranking scores are not calibrated probabilities; display confidence is bounded separately. There is no downstream random exploration, active sequence boost, or automatic content-model retraining in this path.
+Cholesky solves avoid storing a matrix inverse. Features have norm at most one, so valid ridge/outer-product state already bounds the exploration term. Malformed, asymmetric, non-positive-definite or nonfinite policy state fails closed rather than silently erasing learning. Fit is bounded preference utility on a 0-100 scale, excludes exploration, and is not a calibrated probability. Internal ranking utility retains its precision; exploration and diversity can make ranking order differ from displayed Fit. Missing Fit is shown as unavailable. There is no downstream random exploration, active sequence boost, or automatic content-model retraining in this path.
 
 ### Frozen Feature Schema
 
@@ -102,7 +103,7 @@ Features can overlap in meaning with the contextual prior; their coefficients ar
 
 Rewards are **Select +1, Save +1, Helpful +0.5, Not Interested -1**. Shown, silence, view, and ignored/unknown actions do not update v1. No delayed reward is inferred. The legacy delayed-proxy reporting field is now `null`; historical utility functions remain for compatibility, not policy learning.
 
-State is stored on the existing user record as `adaptivePolicies[targetDomain] = {policyVersion, featureSchemaVersion, A, b, updateCount, appliedEvents, revision}`. Food, Fitness, and Media use separate matrices/vectors and receipts. There are no shared adaptive embeddings or hidden cross-domain weights. Mongo uses per-domain revision compare-and-swap; the local JSON adapter uses its existing serialized atomic temp-file/rename write path.
+State is stored on the existing user record as `adaptivePolicies[targetDomain] = {policyVersion, featureSchemaVersion, A, b, updateCount, appliedEvents, revision}`. Food, Fitness, and Media use separate matrices/vectors and receipts. There are no shared adaptive embeddings or hidden cross-domain weights. The single-process JSON adapter commits related policy, history and saved-item changes through one serialized draft and atomic temp-file/rename operation. The current Mongo adapter cannot atomically commit those related writes, so affected feedback/save endpoints return HTTP 503 (`ATOMIC_FEEDBACK_UNAVAILABLE`) before mutation. Safe reads/profile operations remain available; no replica set is required by default and no live Mongo integration test is claimed.
 
 One returned candidate has one canonical impression ID. The existing interaction model stores `id` (returned as `recommendation.recommendationEventId`), `userId`, `createdAt` (timestamp), `domain` (target domain), `candidateId`, `candidateRank`, and `action/eventType = shown`. Its `context.adaptive` holds policy/schema versions, the normalized vector and named values, `scoreTrace`, cross-domain signals, and `explorationAffectedSelection`. The latter means UCB improved the candidate's rank versus exploitation-only ordering **before diversity selection**, not a causal attribution of a click. Context and candidate metadata accompany the snapshot. An impression is an issued recommendation, not proof of browser visibility.
 
@@ -125,9 +126,26 @@ Old feedback without an impression ID may retain its existing long-term affinity
 
 The canonical [ContextFit Verification](docs/VERIFICATION.md) records adaptive feedback examples, isolation checks, interface evidence, validation and known limitations.
 
-Regression results: **51 backend tests, 5 frontend tests, 113 research tests passed**; frontend lint/build, 158 backend JS syntax checks, 46 research Python syntax checks, and `git diff --check` passed. The production build was verified with Node 22.23.2. All **664 protected research files** match their frozen SHA256 hashes, including results, checkpoints, diagnostics, figures and scientific documentation. Research tests use synthetic fixtures, not new research experiments.
+Stabilization regression results: **66 backend tests, 9 frontend tests, 123 research tests passed**; frontend lint/build, **187 JavaScript** and **48 Python** syntax checks, and `git diff --check` passed. The production build was verified with Node 22.23.2. All **730 research files**, including **664 protected originals** and the **nine selected extension checkpoints**, match their saved hashes. Six protected personal/configuration paths also remain unchanged. Research tests use synthetic fixtures, not new research experiments.
 
-The compact behavior inventory covers finite initial/state handling and deterministic UCB; Select/Save/Helpful/Not Interested updates; original-vector use; duplicate receipts; silence not being a label; user and Food/Fitness/Media isolation; session/profile separation; fresh process/login persistence; workout -> Food and activity -> Media context; meal -> Fitness provenance; exact suppression; semantic deduplication; additive traces; API/client IDs and persisted policy/schema versions. These are **system-behavior tests, not recommendation-accuracy evidence**. Mongo concurrency logic was inspected but not exercised against a live Mongo deployment; tests use the local JSON adapter. Browser verification covered Food and Media feedback, fresh-login persistence, user/domain isolation, and session-context reset.
+The compact behavior inventory covers finite initial/state handling and deterministic UCB; Select/Save/Helpful/Not Interested updates; original-vector use; duplicate receipts; silence not being a label; user and Food/Fitness/Media isolation; session/profile separation; fresh process/login persistence; workout -> Food and activity -> Media context; meal -> Fitness provenance; exact suppression; semantic deduplication; additive traces; API/client IDs and persisted policy/schema versions. These are **system-behavior tests, not recommendation-accuracy evidence**. Local JSON concurrency and failure injection are tested; mocked Mongo service/HTTP tests establish fail-closed behavior, not live Mongo integration. Browser verification covered Food and Media feedback, fresh-login persistence, user/domain isolation, session-context reset and failure-state handling.
+
+The final matched localhost benchmark used Node 22.23.2, local providers, the same isolated JSON fixtures, three warmups and 30 measured sequential requests per endpoint, with durable impressions enabled:
+
+| Endpoint | Baseline median / P95 ms | Final median / P95 ms |
+| --- | ---: | ---: |
+| Food | 174.57 / 203.89 | 142.64 / 164.90 |
+| Media | 364.55 / 405.74 | 290.33 / 325.68 |
+| Dashboard | 1660.51 / 1775.19 | 1498.66 / 1608.70 |
+| Nutrition | 564.37 / 596.89 | 479.29 / 565.32 |
+| Feedback | 158.28 / 170.81 | 141.01 / 157.21 |
+| Feedback plus refresh | 421.76 / 449.23 | 376.72 / 394.04 |
+
+These are local engineering measurements, not production guarantees. Collection projections reduce copying without removing durable writes. [Verification](docs/VERIFICATION.md#matched-local-performance) records fixture sizes, the projection control, intermediate tail-latency variation and measurement limitations.
+
+#### Historical Adaptive Core v1 Measurements
+
+The following earlier measurements describe a smaller fixture and pre-stabilization implementation; they are retained for provenance, not pooled with the final benchmark above.
 
 Localhost measurements: same machine, local providers, fresh isolated user/store, three warmups then 30 sequential requests per endpoint. Median is the harness's lower-middle sample; P95 is the nearest-rank sample. Timings include HTTP/JSON and a growing store, not external provider/network latency.
 
@@ -141,7 +159,7 @@ Policy-only feature construction, solves, traces and sorting for 120 candidates:
 
 A separate instrumented run attributed mean impression read/write elapsed time per request to Food 1.53/3.02 ms, Media 13.20/21.99 ms, and Nutrition 25.16/39.66 ms. Food issues one impression-batch write; Media and Nutrition issue two contextual-list writes, not duplicate records for one card. These are inclusive asynchronous timings (including warmups), not additive CPU profiles or the headline latency samples. The dominant growing-store cost is serialization/cloning and durable logging, not the eight-dimensional solve.
 
-### Adaptive v1 Change Inventory
+### Historical Adaptive v1 Change Inventory
 
 Adaptive Core v1 changed **27 existing production files**, two existing test files and this README, with **zero new production modules**. The implementation inventory records 10,916 -> 10,754 physical lines (**-162**) across the affected production files, excluding earlier application and research changes.
 
@@ -167,7 +185,7 @@ Adaptive Core v1 changed **27 existing production files**, two existing test fil
 
 Paths in the table are relative to `backend/src` or `frontend/src` unless prefixed otherwise.
 
-Operational limits: JSON is a single-process local adapter, not a multi-worker transactional database. Policy mutation and feedback-history persistence are separate awaited writes; deterministic receipts make retries idempotent, but a failure between them needs retry to reconcile history. Existing interaction retention caps at 24,000 records; expired impressions are rejected rather than reconstructed. Receipt maps grow with explicit feedback. Full-history rebuild/migration and delayed rewards are outside v1. Legacy application evaluation panels are not calibrated v1 accuracy measurements. Exploration is deterministic uncertainty ranking, not a randomized clinical/product trial.
+Current operational limits: JSON is a single-process local adapter, not a multi-worker transactional database or a power-loss durability guarantee. Related policy/history/save writes are atomic within that adapter; Mongo rejects unsupported multi-write operations before mutation. Existing interaction retention caps at 24,000 records; expired impressions are rejected rather than reconstructed. Receipt maps grow with explicit feedback. Full-history rebuild/migration and delayed rewards are outside v1. Legacy application evaluation panels are not calibrated v1 accuracy measurements. Exploration is deterministic uncertainty ranking, not a randomized clinical/product trial. A dashboard reload may remain in a labeled timeout fallback until navigation or another request recovers; automatic recovery is not guaranteed.
 
 ## Reproducibility
 
@@ -186,7 +204,7 @@ The reusable final-study component path is `amazon_data.records` / `multidomain_
 
 See [Project Summary](docs/PROJECT_SUMMARY.md) for concise resume, LinkedIn, and portfolio descriptions and an evidence-bounded engineering summary.
 
-The [milestone manifest](docs/COMMIT_MANIFEST.md) records the reviewed application, documentation, and research paths and their hashes.
+The [historical milestone manifest](docs/COMMIT_MANIFEST.md) records the earlier frozen milestone's paths and hashes, not the current stabilization snapshot. The current change inventory and validation are in [Verification](docs/VERIFICATION.md#final-validation-and-change-inventory).
 
 ## Limitations
 

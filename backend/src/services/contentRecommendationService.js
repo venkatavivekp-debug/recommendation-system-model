@@ -15,22 +15,6 @@ const {
   createDefaultContentPreferences,
 } = require('./userDefaultsService');
 
-const FALLBACK_MOVIES = [
-  { id: 'fallback-movie-interstellar', title: 'Interstellar', genre: 'sci-fi' },
-  { id: 'fallback-movie-martian', title: 'The Martian', genre: 'sci-fi' },
-  { id: 'fallback-movie-ford-v-ferrari', title: 'Ford v Ferrari', genre: 'sports' },
-  { id: 'fallback-movie-moneyball', title: 'Moneyball', genre: 'drama' },
-  { id: 'fallback-movie-social-network', title: 'The Social Network', genre: 'drama' },
-];
-
-const FALLBACK_SONGS = [
-  { id: 'fallback-song-blinding-lights', title: 'Blinding Lights', artist: 'The Weeknd', genre: 'pop' },
-  { id: 'fallback-song-eye-of-the-tiger', title: 'Eye of the Tiger', artist: 'Survivor', genre: 'rock' },
-  { id: 'fallback-song-lose-yourself', title: 'Lose Yourself', artist: 'Eminem', genre: 'hip-hop' },
-  { id: 'fallback-song-on-top-of-the-world', title: 'On Top of the World', artist: 'Imagine Dragons', genre: 'pop' },
-  { id: 'fallback-song-hall-of-fame', title: 'Hall of Fame', artist: 'The Script', genre: 'pop' },
-];
-
 const MODE_DEFINITIONS = [
   {
     id: 'genre_preference_fit',
@@ -433,7 +417,7 @@ function buildHistoryProfile(interactions = [], nowDate = new Date()) {
 
 function computeGenreMatch(candidate, preferences) {
   const genre = normalizeText(candidate.genre);
-  const favorites = new Set((preferences.favoriteGenres || []).map(normalizeText));
+  const favorites = new Set((candidate.type === 'song' ? preferences.musicGenres || [] : preferences.favoriteGenres || []).map(normalizeText));
   const disliked = new Set((preferences.dislikedGenres || []).map(normalizeText));
 
   if (disliked.has(genre)) {
@@ -450,7 +434,7 @@ function computeGenreMatch(candidate, preferences) {
 
 function computeMoodMatch(candidate, preferences, contextType, activityType, workoutContext) {
   const mood = normalizeText(candidate.mood);
-  const preferred = new Set((preferences.preferredMoods || []).map(normalizeText));
+  const preferred = new Set((candidate.type === 'song' ? preferences.musicMoods || [] : preferences.preferredMoods || []).map(normalizeText));
   const contextual = new Set(targetMoodForContext(contextType, activityType, workoutContext));
 
   let score = 0.45;
@@ -463,7 +447,31 @@ function computeMoodMatch(candidate, preferences, contextType, activityType, wor
   if (contextual.has(mood)) {
     score = Math.max(score, 0.82);
   }
+  if (candidate.type === 'song' && !workoutContext?.musicPreference) {
+    const choice = normalizeText(contextType) === 'workout'
+      ? preferences.workoutMusicPreference
+      : ['walking', 'walk', 'pickup', 'go-there'].includes(normalizeText(contextType))
+        ? preferences.walkingMusicPreference : '';
+    const moods = {
+      'high-energy': ['energetic', 'hype', 'intense'], intense: ['intense', 'hype'],
+      balanced: ['steady', 'smooth'], chill: ['calm', 'relaxed', 'chill', 'smooth'],
+      uplifting: ['uplifting', 'upbeat'], energetic: ['energetic', 'hype'],
+      'podcast-friendly': ['calm', 'light'],
+    }[choice];
+    if (moods) score = preferred.has(mood) || moods.includes(mood) ? 1 : 0.45;
+  }
   return clamp01(score);
+}
+
+function languageFit(candidate, preferences) {
+  if (!preferences.preferredLanguages.length) return 1;
+  const language = normalizeText(candidate.language);
+  if (!language) return 0.5;
+  const display = new Intl.DisplayNames(['en'], { type: 'language' });
+  const canonical = value => {
+    try { return normalizeText(display.of(value)); } catch { return normalizeText(value); }
+  };
+  return preferences.preferredLanguages.some(value => canonical(value) === canonical(language)) ? 1 : 0.35;
 }
 
 function computeDurationFit(candidate, preferences, targetMinutes) {
@@ -622,19 +630,19 @@ function computeModeScores(features) {
 function buildReason(winner, features, contextType) {
   const contextLabel = normalizeText(contextType).replace(/_/g, ' ') || 'current context';
 
-  if (winner?.id === 'genre_preference_fit') {
+  if (winner?.id === 'genre_preference_fit' && features.genreMatch === 1) {
     return `Best match for your preferred genres during ${contextLabel}.`;
   }
-  if (winner?.id === 'mood_fit') {
+  if (winner?.id === 'mood_fit' && features.moodMatch >= 0.75) {
     return `Mood-aligned pick for your ${contextLabel} routine.`;
   }
-  if (winner?.id === 'duration_fit') {
+  if (winner?.id === 'duration_fit' && features.durationFit >= 0.75) {
     return 'Duration fits your current session window.';
   }
   if (winner?.id === 'time_of_day_fit') {
-    return 'Strong time-of-day fit based on your usual pattern.';
+    return 'Time-of-day context contributed to this ranking.';
   }
-  if (winner?.id === 'history_similarity_fit') {
+  if (winner?.id === 'history_similarity_fit' && features.historySimilarity > 0.4) {
     return 'Closest match to what you selected recently.';
   }
   if (winner?.id === 'activity_fit') {
@@ -677,6 +685,10 @@ async function catalogForContext(contextType, options = {}) {
       tempo: item.tempo,
       energy: item.energy,
       durationSeconds: item.durationSeconds,
+      language: item.metadata?.language || '',
+      metadataNotice: String(item.id).startsWith('spotify-')
+        ? 'Spotify identity; mood, energy and tempo are estimates, not audio analysis.'
+        : 'Local demo catalog; mood, energy and duration may be simulated. Verify the source.',
       tags: item.tags || [],
       sourceUrl: item.metadata?.sourceUrl || item.sourceUrl || null,
     }));
@@ -691,6 +703,10 @@ async function catalogForContext(contextType, options = {}) {
     durationMinutes: item.durationMinutes,
     runtime: item.durationMinutes,
     rating: item.rating,
+    language: item.metadata?.language || '',
+    metadataNotice: String(item.id).startsWith('tmdb-')
+      ? 'TMDB identity; mood and session duration are estimates. Verify the source.'
+      : 'Local demo catalog; mood and duration may be simulated. Verify the source.',
     tags: item.tags || [],
     sourceUrl: item.metadata?.sourceUrl || item.sourceUrl || null,
   }));
@@ -836,11 +852,10 @@ async function getLearningVisibility(userId) {
 
 function normalizePublicContentItem(item, fallbackType) {
   const isSong = fallbackType === 'song' || normalizeText(item?.type) === 'song';
-  const confidenceRaw =
-    item?.confidencePct !== undefined
-      ? Number(item.confidencePct)
-      : Number(item?.confidence !== undefined ? item.confidence * 100 : item?.probability || 0);
-  const confidencePct = clamp(toNumber(confidenceRaw, 78), 0, 100);
+  const fit = item?.recommendation?.scoreTrace?.fitScore ?? item?.fitScore ?? item?.confidence;
+  const supplied = fit == null ? item?.confidencePct : fit * 100;
+  const confidencePct = supplied == null || supplied === '' || !Number.isFinite(Number(supplied))
+    ? null : clamp(Number(supplied), 0, 100);
   const topFactors = normalizeFeatureContributions(item?.topFactors || []).slice(0, 3);
   const safeTitle = String(item?.title || (isSong ? 'Recommended song' : 'Recommended movie')).trim();
 
@@ -849,9 +864,15 @@ function normalizePublicContentItem(item, fallbackType) {
     title: safeTitle,
     type: isSong ? 'song' : 'movie',
     genre: String(item?.genre || (isSong ? 'mixed' : 'general')).trim(),
-    reason: String(item?.reason || 'Strong fit for your current context and preferences.').trim(),
-    confidence: round(confidencePct, 1),
-    confidencePct: round(confidencePct, 1),
+    reason: String(item?.reason || 'No personalized explanation is available.').trim(),
+    metadataNotice: item?.metadataNotice || null,
+    language: item?.language || null,
+    confidence: confidencePct == null ? null : confidencePct / 100,
+    confidencePct: confidencePct == null ? null : round(confidencePct, 1),
+    fitScore: item?.fitScore ?? null,
+    fitScorePct: item?.fitScorePct ?? null,
+    rankingUtility: item?.rankingUtility ?? null,
+    scoreTrace: item?.recommendation?.scoreTrace || item?.scoreTrace,
     sourceUrl:
       item?.sourceUrl ||
       `https://www.google.com/search?q=${encodeURIComponent(`${safeTitle} ${isSong ? 'song' : 'movie'}`)}`,
@@ -876,33 +897,6 @@ function normalizePublicContentItem(item, fallbackType) {
   }
 
   return base;
-}
-
-function buildFallbackCollection(contextType) {
-  return {
-    movies: FALLBACK_MOVIES.map((item, index) =>
-      normalizePublicContentItem(
-        {
-          ...item,
-          type: 'movie',
-          reason: `Reliable fallback pick for ${normalizeText(contextType || 'meal')} context.`,
-          confidencePct: 76 - index * 3,
-        },
-        'movie'
-      )
-    ),
-    songs: FALLBACK_SONGS.map((item, index) =>
-      normalizePublicContentItem(
-        {
-          ...item,
-          type: 'song',
-          reason: `Reliable fallback track for ${normalizeText(contextType || 'walking')} context.`,
-          confidencePct: 78 - index * 3,
-        },
-        'song'
-      )
-    ),
-  };
 }
 
 async function scoreCandidates({
@@ -959,18 +953,21 @@ async function scoreCandidates({
   const legacyProfile = buildMediaPreferenceProfile(legacyInteractions, contentType, contextType, workoutContext);
   const targetDuration = contextDefaultDuration(contextType, {
     etaMinutes,
-    sessionMinutes,
+    sessionMinutes: sessionMinutes || preferences.typicalWatchTime,
     durationMinutes,
   });
 
   const scored = eligibleCatalog.map((candidate) => {
+    const candidateLanguageFit = languageFit(candidate, preferences);
     const features = {
       genreMatch: computeGenreMatch(candidate, preferences),
       moodMatch: computeMoodMatch(candidate, preferences, contextType, activityType, workoutContext),
       durationFit: workoutContext && contentType === 'song'
         ? 0.75
         : computeDurationFit(candidate, preferences, targetDuration),
-      contextFit: computeContextFit(candidate, contextType),
+      // Language is a soft context constraint, not an exclusion or a new weight.
+      languageFit: candidateLanguageFit,
+      contextFit: Math.min(computeContextFit(candidate, contextType), candidateLanguageFit),
       timeOfDayFit: computeTimeOfDayFit(candidate, timeOfDay),
       historySimilarity: computeHistorySimilarity(candidate, historyProfile),
       activityFit: computeActivityFit(
@@ -1233,7 +1230,6 @@ function normalizeNonEmptyList(list = [], fallbackType) {
 
 async function getUnifiedRecommendations(user, options = {}) {
   const requestedContext = normalizeText(options.contextType || '');
-  const fallback = buildFallbackCollection(requestedContext || 'daily');
   const inferredType = contextCandidateType(requestedContext || 'eat_in');
   const recentInteractions = await userContentInteractionModel.listInteractionsByUser(user.id, 800);
   const movieSuppression = buildContentSuppressionState(recentInteractions, 'movie');
@@ -1276,32 +1272,19 @@ async function getUnifiedRecommendations(user, options = {}) {
 
   const filteredMoviesModel = filterSuppressedContent(moviesFromModel, 'movie', movieSuppression);
   const filteredSongsModel = filterSuppressedContent(songsFromModel, 'song', songSuppression);
-  const filteredMovieFallback = filterSuppressedContent(fallback.movies, 'movie', movieSuppression);
-  const filteredSongFallback = filterSuppressedContent(fallback.songs, 'song', songSuppression);
-
-  const moviesPool = filteredMoviesModel.length
-    ? filteredMoviesModel
-    : filteredMovieFallback.length
-      ? filteredMovieFallback
-      : [];
-  const songsPool = filteredSongsModel.length
-    ? filteredSongsModel
-    : filteredSongFallback.length
-      ? filteredSongFallback
-      : [];
-
-  const movies = dedupeContentRecommendations(moviesPool, 'movie', movieLimit).slice(0, movieLimit);
-  const songs = dedupeContentRecommendations(songsPool, 'song', songLimit).slice(0, songLimit);
+  const movies = dedupeContentRecommendations(filteredMoviesModel, 'movie', movieLimit).slice(0, movieLimit);
+  const songs = dedupeContentRecommendations(filteredSongsModel, 'song', songLimit).slice(0, songLimit);
   for (const [items, contextType] of [[movies, movieContextType], [songs, songContextType]]) {
-    if (items.length && !items[0].recommendation?.policyFeatures) {
-      const ranked = banditDecisionService.rankCandidatesWithBandit(items.map(item => ({
-        ...item, recommendation: { confidence: item.confidencePct / 100 },
-      })), { domain: 'media', policyState: await banditDecisionService.getPolicy(user.id, 'media') });
-      items.splice(0, items.length, ...ranked);
-    }
     if (!options.deferImpressions) await banditDecisionService.logImpressions(user.id, 'media', items, { contextType });
   }
   const learning = await getLearningVisibility(user.id);
+
+  const availability = (result, items) => {
+    if (result.status === 'fulfilled') return items.length ? 'available' : 'empty';
+    return ['PROVIDER_UNAVAILABLE', 'ETIMEDOUT', 'ECONNREFUSED', 'ENOTFOUND'].includes(result.reason?.code)
+      ? 'unavailable'
+      : 'failed';
+  };
 
   return {
     movies,
@@ -1317,6 +1300,10 @@ async function getUnifiedRecommendations(user, options = {}) {
     fallbackUsed: {
       movies: moviesFromModel.length === 0,
       songs: songsFromModel.length === 0,
+    },
+    availability: {
+      movies: availability(movieResult, movies),
+      songs: availability(songResult, songs),
     },
     learning,
     generatedAt: new Date().toISOString(),
@@ -1454,6 +1441,12 @@ function normalizeSavedContentPayload(payload = {}) {
 }
 
 async function saveContentForLater(userId, payload = {}) {
+  const { isMongoEnabled } = require('../config/database');
+  const persist = () => persistSavedContent(userId, payload);
+  return isMongoEnabled() ? persist() : require('../models/dataStore').transaction(persist);
+}
+
+async function persistSavedContent(userId, payload) {
   const user = await userService.getUserOrThrow(userId);
   const normalized = normalizeSavedContentPayload(payload);
   if (!normalized) {
@@ -1477,10 +1470,6 @@ async function saveContentForLater(userId, payload = {}) {
     ),
   ].slice(0, CONTENT_SAVE_LIMIT);
 
-  await userService.updateUser(userId, {
-    savedContent: nextItems,
-  });
-
   await recordContentFeedback(userId, {
     ...payload,
     itemId: normalized.itemId,
@@ -1489,6 +1478,10 @@ async function saveContentForLater(userId, payload = {}) {
     contextType: normalized.contextType || payload.contextType || 'relaxing',
     action: 'save',
     confidence: normalized.confidencePct / 100,
+  });
+
+  await userService.updateUser(userId, {
+    savedContent: nextItems,
   });
 
   return {

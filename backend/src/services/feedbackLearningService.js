@@ -3,6 +3,9 @@ const recommendationInteractionModel = require('../models/recommendationInteract
 const userContentInteractionModel = require('../models/userContentInteractionModel');
 const domainRegistryService = require('./domainRegistryService');
 const rewardModelService = require('./rewardModelService');
+const dataStore = require('../models/dataStore');
+const database = require('../config/database');
+const AppError = require('../utils/appError');
 const {
   feedbackUtility,
   normalizeFeedbackAction,
@@ -156,6 +159,15 @@ async function listDomainFeedback(userId, options = {}) {
 }
 
 async function recordDomainFeedback(userId, payload = {}) {
+  // The Mongo adapter has no shared transaction for policy, history, and saves.
+  // Reject before mutation rather than acknowledge a partially committed reward.
+  if (database.isMongoEnabled()) {
+    throw new AppError('Feedback and saves require atomic storage, which this MongoDB adapter does not support.', 503, 'ATOMIC_FEEDBACK_UNAVAILABLE');
+  }
+  return dataStore.transaction(() => persistDomainFeedback(userId, payload));
+}
+
+async function persistDomainFeedback(userId, payload) {
   const domain = normalizeDomain(payload.domain);
   domainRegistryService.ensureDomain(domain);
 

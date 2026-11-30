@@ -106,6 +106,9 @@ function rankCandidatesWithBandit(candidates = [], options = {}) {
       const exploration = Math.min(ALPHA, ALPHA * uncertainty);
       const adaptive = POLICY_WEIGHT * exploitation;
       const score = baseScore + adaptive + exploration;
+      // Fit describes bounded preference utility, not confidence or exploration.
+      const preferenceUtility = baseScore + adaptive;
+      const fitScore = clamp01(preferenceUtility);
       if (![exploitation, uncertainty, score].every(Number.isFinite)) throw new AppError('Adaptive preference state needs repair.', 503, 'INVALID_POLICY_STATE');
       const r = candidate.recommendation || {};
       const scoreTrace = {
@@ -118,13 +121,16 @@ function rankCandidatesWithBandit(candidates = [], options = {}) {
         banditExploitation: exploitation, adaptivePolicyContribution: adaptive,
         banditExploration: exploration, explorationBonus: exploration,
         banditScore: exploitation + exploration, finalScore: score,
+        preferenceUtility, fitScore, fitScorePct: fitScore * 100,
         diversityAdjustment: 0, policyVersion: POLICY_VERSION,
         featureSchemaVersion: FEATURE_SCHEMA_VERSION,
         featureContributions: Object.fromEntries(FEATURE_KEYS.map((key, i) => [key, POLICY_WEIGHT * theta[i] * vector[i]])),
       };
-      return { ...candidate, score: score * 100,
-        recommendation: { ...r, score: score * 100, confidence: clamp01(score),
-          confidencePct: clamp01(score) * 100, scoreTrace,
+      return { ...candidate, score: score * 100, rankingUtility: score, scoreTrace,
+        fitScore, fitScorePct: fitScore * 100, confidence: fitScore, confidencePct: fitScore * 100,
+        recommendation: { ...r, score: score * 100, rankingUtility: score,
+          fitScore, fitScorePct: fitScore * 100, confidence: fitScore,
+          confidencePct: fitScore * 100, scoreTrace,
           policyVersion: POLICY_VERSION, featureSchemaVersion: FEATURE_SCHEMA_VERSION,
           bandit: { exploitation, exploration, uncertainty, updateCount: state.updateCount },
           policyFeatures: { values, vector }, crossDomainSignals: options.crossDomainSignals || [],
@@ -184,7 +190,9 @@ async function applyFeedback(userId, payload) {
     throw new AppError('Recommendation event does not match this feedback.', 400, 'INVALID_RECOMMENDATION_EVENT');
   }
   const x = adaptive.features?.vector;
-  if (!Array.isArray(x) || x.length !== FEATURE_KEYS.length || !x.every(Number.isFinite) || dot(x, x) > 1.000001) {
+  if (!Array.isArray(x) || x.length !== FEATURE_KEYS.length ||
+      !x.every(value => Number.isFinite(value) && value >= 0 && value <= 1 / Math.sqrt(FEATURE_KEYS.length) + 1e-12) ||
+      Math.abs(x[0] - 1 / Math.sqrt(FEATURE_KEYS.length)) > 1e-12 || dot(x, x) > 1.000001) {
     throw new AppError('Recommendation features are invalid.', 400, 'INVALID_RECOMMENDATION_EVENT');
   }
   // One update per explicit action on an impression, including retried/double-clicked requests.

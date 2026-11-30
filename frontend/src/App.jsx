@@ -25,10 +25,11 @@ function HomeRedirect() {
 }
 
 export default function App() {
+  const { user } = useAuth()
   return (
     <Layout>
       <Suspense fallback={<section className="panel">Loading your recommendations...</section>}>
-        <Routes>
+        <Routes key={user?.id || 'guest'}>
           <Route path="/" element={<HomeRedirect />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />

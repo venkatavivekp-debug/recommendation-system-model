@@ -6,7 +6,7 @@ function normalizeFoodFeedbackPayload(payload = {}) {
     recommendationEventId: payload.recommendationEventId,
     itemId: payload.itemId || payload.placeId || payload.id || '',
     itemName: payload.itemName || payload.foodName || payload.name || payload.title || '',
-    action: payload.action || 'selected',
+    action: payload.action,
     contextType: payload.contextType || payload.mode || 'daily',
     mode: payload.mode || payload.contextType || 'daily',
     rank: payload.rank || payload.candidateRank || 0,

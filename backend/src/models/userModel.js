@@ -7,7 +7,7 @@ async function getAllUsers() {
     return UserDocument.find({}).lean();
   }
 
-  const data = await dataStore.readData();
+  const data = await dataStore.readData(['users']);
   return data.users;
 }
 
@@ -16,7 +16,7 @@ async function findUserByEmail(email) {
     return UserDocument.findOne({ email: email.toLowerCase() }).lean();
   }
 
-  const data = await dataStore.readData();
+  const data = await dataStore.readData(['users']);
   return data.users.find((user) => user.email.toLowerCase() === email.toLowerCase()) || null;
 }
 
@@ -25,7 +25,7 @@ async function findUserById(userId) {
     return UserDocument.findOne({ id: userId }).lean();
   }
 
-  const data = await dataStore.readData();
+  const data = await dataStore.readData(['users']);
   return data.users.find((user) => user.id === userId) || null;
 }
 
@@ -104,7 +104,9 @@ async function mutateAdaptivePolicy(userId, domain, mutate) {
       if (!user) throw new Error('Policy user not found');
       const previous = user.adaptivePolicies?.[domain];
       const revision = previous?.revision;
-      const next = { ...mutate(previous), revision: (revision || 0) + 1 };
+      const mutated = mutate(previous);
+      if (mutated === previous) return previous;
+      const next = { ...mutated, revision: (revision || 0) + 1 };
       const updated = await UserDocument.findOneAndUpdate(
         { id: userId, [`${key}.revision`]: revision === undefined ? { $exists: false } : revision },
         { $set: { [key]: next } }, { new: true }
@@ -119,7 +121,12 @@ async function mutateAdaptivePolicy(userId, domain, mutate) {
     if (!user) throw new Error('Policy user not found');
     user.adaptivePolicies ||= {};
     const previous = user.adaptivePolicies[domain];
-    next = { ...mutate(previous), revision: (previous?.revision || 0) + 1 };
+    const mutated = mutate(previous);
+    if (mutated === previous) {
+      next = previous;
+      return data;
+    }
+    next = { ...mutated, revision: (previous?.revision || 0) + 1 };
     user.adaptivePolicies[domain] = next;
     return data;
   });

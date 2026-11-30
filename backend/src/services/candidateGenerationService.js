@@ -6,6 +6,7 @@ const domainRegistryService = require('./domainRegistryService');
 const restaurantProviderService = require('./restaurantProviderService');
 const nutritionService = require('./nutritionService');
 const { normalizeSearchOrigin } = require('../utils/travel');
+const { isAllergySafe } = require('../utils/allergy');
 
 
 const FITNESS_CATALOG = [
@@ -119,11 +120,9 @@ function mapFoodRows(rows = []) {
     cuisine: item.cuisine || null,
     sourceType: item.sourceType || 'food_dataset',
     nutrition: {
-      calories: toNumber(item.calories, 0),
-      protein: toNumber(item.protein, 0),
-      carbs: toNumber(item.carbs, 0),
-      fats: toNumber(item.fats, 0),
-      fiber: toNumber(item.fiber, 0),
+      ...Object.fromEntries(['calories', 'protein', 'carbs', 'fats', 'fiber'].map(key =>
+        [key, item[key] === null || item[key] === undefined || item[key] === '' ? null : toNumber(item[key], null)])),
+      dietTags: Array.isArray(item.dietTags) ? item.dietTags : [],
     },
     ingredients: Array.isArray(item.ingredients) ? item.ingredients : [],
     tags: Array.isArray(item.tags) ? item.tags : [],
@@ -152,8 +151,10 @@ function mapRestaurantRows(rows = []) {
 async function generateFoodCandidates({ user = null, context = {}, poolSize = 220 } = {}) {
   const normalizedContext = normalizeContext(context);
   const remaining = normalizedContext.remaining || {};
-  const preferredDiet =
-    context?.preferredDiet || user?.preferences?.preferredDiet || user?.preferredDiet || 'non-veg';
+  const profileDiet = user?.preferences?.preferredDiet || user?.preferredDiet;
+  const preferredDiet = profileDiet === 'vegan' ? 'vegan'
+    : profileDiet === 'veg' && context.preferredDiet !== 'vegan' ? 'veg'
+      : context.preferredDiet || profileDiet || 'non-veg';
   const macroFocus = normalizedContext.macroFocus || inferMacroFocus(remaining);
 
   const foods = await foodDataProvider.getFoods({
@@ -172,15 +173,24 @@ async function generateFoodCandidates({ user = null, context = {}, poolSize = 22
   });
   const restaurantCandidates = mapRestaurantRows(discovery.candidates);
 
-  const candidates = dedupeCandidates([...mealCandidates, ...restaurantCandidates]);
+  const allowed = candidate => {
+    const ingredients = candidate.ingredients || candidate.nutrition?.ingredients || [];
+    if (!isAllergySafe(user?.allergies || [], ingredients)) return false;
+    if (['vegan', 'veg'].includes(preferredDiet)) {
+      const tags = candidate.nutrition?.dietTags || [];
+      return tags.includes(preferredDiet) || (preferredDiet === 'veg' && tags.includes('vegan'));
+    }
+    return true;
+  };
+  const candidates = dedupeCandidates([...mealCandidates, ...restaurantCandidates].filter(allowed));
 
   return {
     domain: 'food',
     context: normalizedContext,
     candidates,
     groups: {
-      meals: mealCandidates,
-      restaurants: restaurantCandidates,
+      meals: mealCandidates.filter(allowed),
+      restaurants: restaurantCandidates.filter(allowed),
     },
   };
 }

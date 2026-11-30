@@ -1,20 +1,29 @@
-export function contributionPercent(feature) {
-  const pct = Number(feature?.contributionPct)
-  if (Number.isFinite(pct)) {
-    return Math.max(0, Math.min(100, Math.round(pct)))
-  }
-
-  const raw = Number(feature?.contribution || 0)
-  if (!Number.isFinite(raw) || raw <= 0) {
-    return 0
-  }
-
-  return Math.max(0, Math.min(100, Math.round(raw > 1 ? raw : raw * 100)))
+function finiteValue(value) {
+  if (value === null || value === undefined || typeof value === 'boolean' || String(value).trim() === '') return null
+  const number = Number(value)
+  return Number.isFinite(number) ? number : null
 }
 
-export function matchPercent(...values) {
-  const value = values.map(Number).find((item) => Number.isFinite(item)) || 0
-  return Math.max(0, Math.min(100, Math.round(value <= 1 ? value * 100 : value)))
+export function contributionPercent(feature) {
+  const pct = finiteValue(feature?.contributionPct)
+  const raw = finiteValue(feature?.contribution)
+  return Math.max(0, Math.min(100, Math.round(pct ?? (raw === null ? 0 : raw * 100))))
+}
+
+export function matchPercent(item = {}) {
+  const r = item?.recommendation || item || {}
+  const trace = r.scoreTrace || {}
+  const fields = [
+    [trace.fitScore, 100], [r.fitScore, 100], [r.fitScorePct, 1],
+    [item?.fitScore, 100], [item?.fitScorePct, 1],
+    [r.confidencePct, 1], [r.confidence, 100], [r.score, 1],
+    [item?.confidencePct, 1], [item?.confidence, 100], [item?.score, 1],
+  ]
+  for (const [value, scale] of fields) {
+    const number = finiteValue(value)
+    if (number !== null) return Math.max(0, Math.min(100, Math.round(number * scale)))
+  }
+  return null
 }
 
 export function adaptationMessage(item, action, before = [], after = []) {
@@ -117,5 +126,6 @@ export function contentAdaptiveLabel(item = {}, isTopRecommendation = false) {
 export function policyScoreSummary(trace) {
   if (!trace || ![trace.baseScore, trace.adaptivePolicyContribution, trace.explorationBonus].every(Number.isFinite)) return ''
   const signed = value => `${value >= 0 ? '+' : ''}${(value * 100).toFixed(1)}`
-  return `Base ${(trace.baseScore * 100).toFixed(1)}; learned preference ${signed(trace.adaptivePolicyContribution)}; exploration ${signed(trace.explorationBonus)}`
+  const utility = Number.isFinite(trace.finalScore) ? `; ranking utility ${(trace.finalScore * 100).toFixed(2)}` : ''
+  return `Base ${(trace.baseScore * 100).toFixed(1)}; learned preference ${signed(trace.adaptivePolicyContribution)}; exploration ${signed(trace.explorationBonus)}${utility}. Fit excludes exploration and is not a probability.`
 }

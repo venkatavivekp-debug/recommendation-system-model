@@ -99,6 +99,7 @@ function normalizeSongItem(item, index = 0) {
     type: 'song',
     title,
     artist: String(item.artist || 'Unknown Artist').trim(),
+    language: String(item.language || '').trim().toLowerCase(),
     genre,
     mood,
     tempo: Number(tempo.toFixed(1)),

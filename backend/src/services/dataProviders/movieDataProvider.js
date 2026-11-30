@@ -145,7 +145,7 @@ function normalizeMovieItem(item, index = 0) {
     rating: Number(rating.toFixed(1)),
     imageUrl: item.imageUrl || item.posterUrl || null,
     tags,
-    language: String(item.language || 'english').trim().toLowerCase(),
+    language: String(item.language || item.original_language || '').trim().toLowerCase(),
     sourceUrl:
       item.sourceUrl ||
       `https://www.google.com/search?q=${encodeURIComponent(`${title} watch`)}`,
@@ -237,6 +237,7 @@ async function fetchTmdbCatalog(limit = DEFAULT_POOL_SIZE) {
             title,
             type: isTv ? 'show' : 'movie',
             genre,
+            language: item.original_language,
             mood:
               genre === 'comedy'
                 ? 'light'

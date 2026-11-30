@@ -181,7 +181,9 @@ async function searchFoodAndFitness(payload, userId) {
   const user = await userService.getUserOrThrow(userId);
   const preferredDietFromProfile = user.preferences?.preferredDiet || 'balanced';
   const effectiveDiet =
-    payload.preferredDiet || (preferredDietFromProfile !== 'balanced' ? preferredDietFromProfile : null);
+    preferredDietFromProfile === 'vegan' ? 'vegan'
+      : preferredDietFromProfile === 'veg' && payload.preferredDiet !== 'vegan' ? 'veg'
+        : payload.preferredDiet || (preferredDietFromProfile !== 'balanced' ? preferredDietFromProfile : null);
 
   const origin = normalizeSearchOrigin(payload.lat, payload.lng);
   const radiusMiles = clamp(toNumber(payload.radius, 5), 1, 20);
@@ -203,7 +205,11 @@ async function searchFoodAndFitness(payload, userId) {
     })
   );
 
-  const filtered = enriched.filter((item) =>
+  const eligible = enriched.filter((item) =>
+    !item.allergyWarnings.length &&
+    (!['veg', 'vegan'].includes(effectiveDiet) || item.nutrition.dietTags.includes(effectiveDiet))
+  );
+  const filtered = eligible.filter((item) =>
     nutritionService.matchesFilters(item.nutrition, {
       minCalories: payload.minCalories,
       maxCalories: payload.maxCalories,
@@ -211,7 +217,8 @@ async function searchFoodAndFitness(payload, userId) {
       preferredDiet: effectiveDiet,
     })
   );
-  const candidates = filtered.length ? filtered : enriched;
+  // Relax soft calorie/macro filters only; never reintroduce a known restriction conflict.
+  const candidates = filtered.length ? filtered : eligible;
 
   const remainingSnapshot = await nutritionPlannerService.getRemainingNutrition(userId, {
     lat: origin.lat,
@@ -269,7 +276,7 @@ async function searchFoodAndFitness(payload, userId) {
     radius: radiusMiles,
     count: ranked.length,
     candidateSource: { ...discovery.source, filteredCount: filtered.length, rankedPoolCount: candidates.length, finalCount: ranked.length },
-    filterRelaxed: filtered.length === 0 && enriched.length > 0,
+    filterRelaxed: filtered.length === 0 && eligible.length > 0,
     searchLocation: {
       lat: origin.lat,
       lng: origin.lng,

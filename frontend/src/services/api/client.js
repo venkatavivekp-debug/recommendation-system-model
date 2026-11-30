@@ -46,9 +46,16 @@ apiClient.interceptors.request.use((config) => {
 })
 
 apiClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if (response.config?.__authenticatedRequest &&
+        response.config.headers?.Authorization !== `Bearer ${getLocalItem('recommendation_model_token')}`) {
+      return Promise.reject(new axios.CanceledError('The authenticated session changed.'))
+    }
+    return response
+  },
   (error) => {
-    if (error?.response?.status === 401 && error.config?.__authenticatedRequest) {
+    if (error?.response?.status === 401 && error.config?.__authenticatedRequest &&
+        error.config.headers?.Authorization === `Bearer ${getLocalItem('recommendation_model_token')}`) {
       invalidateSession()
     }
 

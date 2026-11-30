@@ -88,7 +88,7 @@ function buildOptimizationReason(contributions = []) {
     macroFit: 'macro balance',
     preferenceFit: 'preference alignment',
     convenienceFit: 'convenience',
-    allergySafety: 'allergy safety',
+    allergySafety: 'known-allergen check (not safety verification)',
     costFit: 'cost efficiency',
   };
 

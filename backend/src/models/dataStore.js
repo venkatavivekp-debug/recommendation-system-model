@@ -1,5 +1,6 @@
 const fs = require('fs/promises');
 const path = require('path');
+const { AsyncLocalStorage } = require('node:async_hooks');
 
 const DEFAULT_DATA = {
   users: [],
@@ -42,6 +43,7 @@ class DataStore {
     this.compact = compact;
     this.initialized = false;
     this.writeQueue = Promise.resolve();
+    this.transactionState = new AsyncLocalStorage();
     this.cache = {
       signature: null,
       raw: null,
@@ -65,7 +67,12 @@ class DataStore {
     this.initialized = true;
   }
 
-  async readData() {
+  async readData(collections = null) {
+    // Copy only requested collections; callers must never receive mutable cache state.
+    const snapshot = data => deepClone(collections === null ? data :
+      Object.fromEntries(collections.map(key => [key, data[key]])));
+    const transaction = this.transactionState.getStore();
+    if (transaction) return snapshot(transaction.data);
     await this.init();
     let stats;
     try {
@@ -73,13 +80,13 @@ class DataStore {
     } catch (_error) {
       const fallbackData = deepClone(DEFAULT_DATA);
       await this.writeData(fallbackData);
-      return fallbackData;
+      return snapshot(fallbackData);
     }
 
     const signature = fileSignature(stats);
 
     if (this.cache.signature === signature && this.cache.data) {
-      return deepClone(this.cache.data);
+      return snapshot(this.cache.data);
     }
 
     const raw = await fs.readFile(this.filePath, 'utf8');
@@ -95,7 +102,7 @@ class DataStore {
         raw,
         data,
       };
-      return deepClone(data);
+      return snapshot(data);
     } catch (_error) {
       try {
         await fs.writeFile(`${this.filePath}.corrupt-${timestampForFile()}`, raw, 'utf8');
@@ -104,7 +111,7 @@ class DataStore {
       }
       const fallbackData = deepClone(DEFAULT_DATA);
       await this.writeData(fallbackData);
-      return fallbackData;
+      return snapshot(fallbackData);
     }
   }
 
@@ -147,6 +154,12 @@ class DataStore {
   }
 
   async updateData(mutator) {
+    const transaction = this.transactionState.getStore();
+    if (transaction) {
+      const draft = deepClone(transaction.data);
+      transaction.data = (await mutator(draft)) || draft;
+      return transaction.data;
+    }
     this.writeQueue = this.writeQueue.catch(() => null).then(async () => {
       const draft = await this.readData(); // readData already returns an isolated copy.
       const mutated = await mutator(draft);
@@ -154,6 +167,18 @@ class DataStore {
       return this.writeData(finalData);
     });
 
+    return this.writeQueue;
+  }
+
+  // Related user/history changes share one queued atomic rename, or none on failure.
+  async transaction(work) {
+    if (this.transactionState.getStore()) return work();
+    this.writeQueue = this.writeQueue.catch(() => null).then(async () => {
+      const context = { data: await this.readData() };
+      const result = await this.transactionState.run(context, work);
+      await this.writeData(context.data);
+      return result;
+    });
     return this.writeQueue;
   }
 }

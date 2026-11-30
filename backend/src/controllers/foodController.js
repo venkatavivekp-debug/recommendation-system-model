@@ -25,6 +25,7 @@ const lookupFood = asyncHandler(async (req, res) => {
 
   const alternatives = await foodLookupService.globalSearchFoods({
     query: req.validatedBody.query,
+    preferredDiet: user.preferences?.preferredDiet,
     allergies,
     limit: 6,
   });
@@ -45,6 +46,7 @@ const searchGlobalFoods = asyncHandler(async (req, res) => {
 
   const results = await foodLookupService.globalSearchFoods({
     query: req.validatedBody.query,
+    preferredDiet: user.preferences?.preferredDiet,
     allergies,
     limit: 12,
   });
@@ -74,7 +76,7 @@ function normalizeAction(value) {
   if (['selected', 'save', 'helpful', 'not_interested', 'ignored'].includes(action)) {
     return action;
   }
-  return 'selected';
+  throw new AppError('action must be selected, save, helpful, not_interested, or ignored', 400, 'VALIDATION_ERROR');
 }
 
 function normalizeText(value, fallback = '') {

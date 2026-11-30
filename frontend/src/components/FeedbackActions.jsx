@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 
 const ACTION_LABELS = {
   selected: ['Select', 'Selected ✓'],
@@ -8,20 +8,24 @@ const ACTION_LABELS = {
 }
 
 export default function FeedbackActions({ item, actions, contextType, onFeedback }) {
-  const [pending, setPending] = useState('')
-  const [complete, setComplete] = useState('')
-  const [error, setError] = useState('')
+  const request = useRef(0)
+  const [pending, setPending] = useState(null)
+  const [complete, setComplete] = useState(null)
+  const [error, setError] = useState(null)
+  const eventId = item.recommendation?.recommendationEventId || item.id || item.placeId
+  const activePending = pending?.eventId === eventId ? pending.action : ''
 
   const submit = async (action) => {
-    setPending(action)
-    setError('')
+    const currentRequest = ++request.current
+    setPending({ action, eventId })
+    setError(null)
     try {
       await onFeedback(item, action, contextType)
-      setComplete(action)
+      if (currentRequest === request.current) setComplete({ action, eventId })
     } catch (requestError) {
-      setError(requestError?.message || 'Could not save this choice. Please try again.')
+      if (currentRequest === request.current) setError({ eventId, message: requestError?.message || 'Could not save this choice. Please try again.' })
     } finally {
-      setPending('')
+      if (currentRequest === request.current) setPending(null)
     }
   }
 
@@ -33,17 +37,17 @@ export default function FeedbackActions({ item, actions, contextType, onFeedback
           return (
             <button
               className={`button button-ghost feedback-${action}`}
-              disabled={Boolean(pending)}
+              disabled={Boolean(activePending)}
               key={action}
               onClick={() => submit(action)}
               type="button"
             >
-              {pending === action ? 'Updating…' : complete === action ? successLabel : label}
+              {activePending === action ? 'Updating…' : complete?.action === action && complete.eventId === eventId ? successLabel : label}
             </button>
           )
         })}
       </div>
-      {error ? <p className="feedback-error" role="alert">{error}</p> : null}
+      {error?.eventId === eventId ? <p className="feedback-error" role="alert">{error.message}</p> : null}
     </div>
   )
 }

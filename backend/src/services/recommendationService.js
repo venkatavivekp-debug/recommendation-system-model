@@ -58,7 +58,7 @@ function rankWithUnifiedPipeline(candidates = [], options = {}) {
     options.getHeuristicScore ||
     ((candidate) => {
       const score = toNumber(candidate?.recommendation?.score, 0);
-      return score > 1 ? score / 100 : score;
+      return score / 100;
     });
   const getMlScore =
     options.getMlScore ||
@@ -309,11 +309,8 @@ function mapFoodCandidatesForRanking(candidates = [], user = {}) {
 
   return candidates.map((item) => {
     const nutrition = {
-      calories: toNumber(item.calories, 0),
-      protein: toNumber(item.protein, 0),
-      carbs: toNumber(item.carbs, 0),
-      fats: toNumber(item.fats, 0),
-      fiber: toNumber(item.fiber, 0),
+      ...Object.fromEntries(['calories', 'protein', 'carbs', 'fats', 'fiber'].map(key =>
+        [key, item[key] === null || item[key] === undefined || item[key] === '' ? null : toNumber(item[key], null)])),
       ingredients: Array.isArray(item.ingredients) ? item.ingredients : [],
       dietTags: Array.isArray(item.dietTags) ? item.dietTags : [],
       servingSize: item.servingSize || '1 serving',
@@ -427,12 +424,13 @@ function normalizeDomainCandidateRanking(items = [], options = {}) {
   const safeItems = Array.isArray(items) ? items : [];
   const limit = Math.max(1, Number(options.limit || 8));
   return safeItems
+    .filter(item => {
+      const supplied = item?.recommendation?.confidence ?? item?.relevance;
+      return supplied !== null && supplied !== undefined && supplied !== '' && Number.isFinite(Number(supplied));
+    })
     .map((item, index) => {
-      const confidence = clamp01(
-        toNumber(item?.recommendation?.confidence, NaN) ||
-          toNumber(item?.relevance, NaN) ||
-          (1 - Math.min(index / Math.max(limit * 2, 1), 0.85))
-      );
+      const supplied = item?.recommendation?.confidence ?? item?.relevance;
+      const confidence = clamp01(Number(supplied));
       return {
         ...item,
         recommendation: {

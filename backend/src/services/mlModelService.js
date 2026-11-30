@@ -166,7 +166,7 @@ function buildExplanation(topFeatures = []) {
     preferenceMatch: 'diet and cuisine preference',
     distanceScore: 'nearby convenience',
     historySimilarity: 'history similarity',
-    allergySafe: 'allergy safety',
+    allergySafe: 'known-allergen check (not safety verification)',
     timeOfDay: 'time-of-day fit',
     dayOfWeek: 'weekday/weekend pattern fit',
     mealContextFit: 'meal context fit',

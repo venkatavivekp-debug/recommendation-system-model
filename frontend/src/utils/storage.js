@@ -49,3 +49,13 @@ export function setSessionItem(key, value) {
     // Losing navigation cache is better than crashing the page.
   }
 }
+
+export function clearRecommendationSession() {
+  for (const key of ['contextfit_last_search', 'foodfit_last_search', 'bfit_last_search']) {
+    try {
+      getStorage('sessionStorage')?.removeItem(key);
+    } catch {
+      // Account-scoped readers also reject cached results owned by another user.
+    }
+  }
+}

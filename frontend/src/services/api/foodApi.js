@@ -1,7 +1,9 @@
-import apiClient, { unwrapResponse } from './client'
+import apiClient, { unwrapResponse } from './client.js'
+import { getLocalItem } from '../../utils/storage.js'
 
 const FOOD_SEARCH_CACHE_TTL_MS = 5 * 60 * 1000
 const foodSearchCache = new Map()
+let cacheOwner = ''
 
 function buildFoodSearchKey(payload = {}) {
   return String(payload.query || '')
@@ -15,6 +17,11 @@ export async function lookupFood(payload) {
 }
 
 export async function searchAnyFood(payload, options = {}) {
+  const owner = getLocalItem('recommendation_model_user')
+  if (owner !== cacheOwner) {
+    foodSearchCache.clear()
+    cacheOwner = owner
+  }
   const key = buildFoodSearchKey(payload)
   const forceRefresh = Boolean(options.forceRefresh)
   const now = Date.now()
@@ -28,7 +35,7 @@ export async function searchAnyFood(payload, options = {}) {
 
   const response = await apiClient.post('/food/search', payload)
   const data = unwrapResponse(response)
-  if (key) {
+  if (key && owner === getLocalItem('recommendation_model_user')) {
     foodSearchCache.set(key, {
       timestamp: now,
       data,

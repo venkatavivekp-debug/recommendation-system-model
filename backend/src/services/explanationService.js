@@ -81,7 +81,7 @@ function mapFactorLabel(name) {
     preferenceMatch: 'preference alignment',
     distanceScore: 'distance convenience',
     historySimilarity: 'history similarity',
-    allergySafe: 'allergy safety',
+    allergySafe: 'known-allergen check (not safety verification)',
     mealContextFit: 'meal-context fit',
     macroGapFit: 'macro gap fit',
     activityLevel: 'activity awareness',

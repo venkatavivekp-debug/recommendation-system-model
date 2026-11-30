@@ -1,10 +1,11 @@
-import { removeLocalItem } from '../../utils/storage.js'
+import { clearRecommendationSession, removeLocalItem } from '../../utils/storage.js'
 
 export const SESSION_INVALIDATED_EVENT = 'recommendation:session-invalidated'
 
 let redirectStarted = false
 
 export function invalidateSession() {
+  clearRecommendationSession()
   removeLocalItem('recommendation_model_token')
   removeLocalItem('recommendation_model_user')
 
