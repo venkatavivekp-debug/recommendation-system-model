@@ -5,7 +5,7 @@ const { ensureSyntheticDataset } = require('./syntheticDatasetService');
 const SEEDED_ACCOUNTS = [
   {
     role: 'admin',
-    email: 'pangulurivenkatavivek@gmail.com',
+    email: 'lead-admin@contextfit.example',
     password: 'App@2026',
   },
   {

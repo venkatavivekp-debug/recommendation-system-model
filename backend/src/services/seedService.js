@@ -59,9 +59,9 @@ async function buildSeedUsers() {
   return [
     {
       id: randomUUID(),
-      firstName: 'Vivek',
-      lastName: 'Panguluri',
-      email: 'pangulurivenkatavivek@gmail.com',
+      firstName: 'Demo',
+      lastName: 'Administrator',
+      email: 'lead-admin@contextfit.example',
       passwordHash: leadAdminPassword,
       promotionOptIn: false,
       status: 'ACTIVE',
@@ -753,10 +753,10 @@ async function ensureSeededHistoryByEmail(email) {
 async function ensureSystemUsers(options = {}) {
   const includeSynthetic = options.includeSynthetic === true;
   const leadAdminId = await upsertSystemUser({
-    email: 'pangulurivenkatavivek@gmail.com',
+    email: 'lead-admin@contextfit.example',
     password: 'App@2026',
-    firstName: 'Vivek',
-    lastName: 'Panguluri',
+    firstName: 'Demo',
+    lastName: 'Administrator',
     role: 'admin',
     preferences: {
       dailyCalorieGoal: 2200,

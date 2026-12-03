@@ -221,11 +221,114 @@ The lineage has separate roles: **Impatient Bandits** motivates adaptive learnin
 
 ## Run the Application
 
-Use Node 22.12 or newer. In separate terminals:
+The web application uses the included source code and local catalogs. It does **not** require Python, Amazon datasets or offline model checkpoints. Git contains research code, protocols and result tables, but not large raw inputs, processed databases or trained weights. See [Research Data and Artifact Availability](data/README.md) for restoration and exact-checkpoint limitations.
 
-```bash
-cd backend && npm ci && npm start
-cd frontend && npm ci && npm run dev
+### Requirements and Installation
+
+Use Node.js **22.23.2**, the tested runtime (minimum Node 22.12), and npm. Python is not needed to start the live app. Offline research uses Python 3.9 or newer with `research/requirements.txt`; the recorded CPU environment used Python 3.9.6, PyTorch 2.8.0 and NumPy 2.0.2. Internet access is required for dependency installation. Clone into a new directory, or extract a GitHub source download without overwriting an existing installation:
+
+```sh
+git clone https://github.com/venkatavivekp-debug/recommendation-system-model.git
+cd recommendation-system-model
 ```
 
-The default local URLs are `http://localhost:5001` and `http://localhost:5173`. Optional provider credentials and fallback behavior are described in [backend/.env.example](backend/.env.example) and [Restaurant Data Notes](docs/RESTAURANT_DATA.md). Never deploy demo credentials or a development JWT secret.
+The remaining commands start from the repository root unless specified otherwise.
+
+```sh
+node --version
+npm --prefix backend ci
+npm --prefix frontend ci
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
+node -e "const fs=require('node:fs'),c=require('node:crypto');let s=fs.readFileSync('backend/.env','utf8').replace('RESTAURANT_PROVIDER=auto','RESTAURANT_PROVIDER=local').replace('your_super_secret_jwt_key',c.randomBytes(32).toString('hex')).replace('your_card_encryption_secret',c.randomBytes(32).toString('hex'));fs.writeFileSync('backend/.env',s,{mode:0o600});"
+```
+
+The commands create local configuration, generate installation-specific secrets and select local restaurant data. The resulting local-demo settings are:
+
+```dotenv
+PORT=5001
+MONGODB_URI=
+DATASTORE_PATH=runtime-data/store.json
+CORS_ORIGIN=http://localhost:5173
+FALLBACK_MODE=false
+RESTAURANT_PROVIDER=local
+```
+
+Keep the other template settings. The generated secrets are local installation secrets, not credentials to obtain from the project author. Never publish `.env`. The frontend template already sets `VITE_API_BASE_URL=http://localhost:5001`.
+
+Leaving MongoDB empty selects local JSON storage. Startup creates the relative runtime directory and seeds a fresh store automatically; no external database, original Desktop path or Amazon dataset is needed. Use a new extraction, not a personal installation, for the demo. Do not run reseeding commands against an existing store.
+
+### Start and Sign In
+
+In terminal 1:
+
+```sh
+cd backend
+npm start
+```
+
+In terminal 2, starting from the repository root:
+
+```sh
+cd frontend
+npm run dev -- --host localhost --port 5173 --strictPort
+```
+
+Open **http://localhost:5173**. The API is **http://localhost:5001**; `http://localhost:5001/api/health` reports service status and storage mode.
+
+On a fresh JSON store, use the synthetic demo account **`user@bfit.com` / `user123`**. These credentials are intentionally public local-test fixtures, not personal credentials. The lead-admin fixture uses `lead-admin@contextfit.example`; an administrator is not needed for the normal workflow. Do not expose seeded demo accounts to the public internet. Existing personal accounts are not renamed by changing the demo seed identity.
+
+On Dashboard, inspect Food recommendations and their Fit/explanation controls, then use Select or Not Interested and request a fresh list. Movie and music suggestions use the local demo catalogs when provider credentials are absent. Workout logs supply explicit Food/Media context; the existing Fitness advice remains rule-based where documented. Discover, Profile and History provide search, preference editing and persisted activity. Feedback must reference the issued impression; Fit excludes exploration and is not an accuracy probability.
+
+`RESTAURANT_PROVIDER=local` selects the supported demo restaurant catalog without remote discovery. Set it back to `auto` for configured live discovery. Optional Google/TMDB/Spotify integrations need the credentials described by the provider configuration and network access; no external-provider success is implied by the local demo. Estimated/simulated Media metadata is labeled, and unavailable providers or empty eligible sets must not be interpreted as verified recommendations.
+
+### Tests and Troubleshooting
+
+From the repository root:
+
+```sh
+npm --prefix backend test
+npm --prefix frontend test
+npm --prefix frontend run lint
+npm --prefix frontend run build
+```
+
+- **Port occupied:** use free ports and update `PORT`, `CORS_ORIGIN` and `VITE_API_BASE_URL` together. Read the backend's actual listening URL; it may try a subsequent port. Restart both services after changing environment files. The browser and CORS origin must use the same hostname (`localhost` versus `127.0.0.1`).
+- **Vite runtime error:** verify Node 22.12 or newer is active in both terminals; Node 22.23.2 was tested. Reinstall using the supplied lockfiles and `npm ci`.
+- **Server unavailable/login failure:** check `/api/health`, the API URL and terminal logs. The demo credentials apply to a freshly initialized local store. No personal runtime database is supplied.
+- **Mongo feedback returns 503:** affected multi-write operations intentionally fail before mutation. Use the supported local JSON demo; do not assume live Mongo transaction support was tested.
+- **Dashboard timeout/fallback:** a reload can remain in its labeled fallback. Navigate away and back or retry; automatic recovery is not guaranteed.
+- **Missing artwork or external results:** network/provider availability is independent of local application startup. Inspect the displayed source and availability labels; missing metadata is not verified safe or a genuine provider assertion.
+
+JSON persistence guarantees apply to one backend process. Do not run multiple backend writers against the same JSON store. The original scientific and deployment limitations elsewhere in this README remain applicable.
+
+### Inspect or Reproduce Research
+
+Read `research/FINAL_STUDY.md` for the original seed-42 study and `research/CONTROLLED_EXTENSION.md` for the separate matched BPR/three-seed extension. Committed metrics, per-user evaluations, figures and protocols are under `research/results/`. Local-only run inputs and checkpoints belong under `research/runs/`; a fresh clone does not contain them. No new scoring or training is needed to inspect the committed results.
+
+```sh
+python3 --version
+python3 -m venv research/.venv
+research/.venv/bin/python -m pip install -r research/requirements.txt
+research/.venv/bin/python -B -m unittest discover -s research -p 'test_*.py'
+```
+
+These tests use controlled fixtures, not a retraining of the academic experiments. For independent evaluation or full reproduction, restore and hash-check the required inputs using `data/README.md`, then follow the exact saved protocol and evaluator entry points in the research documents. Evaluating a selected model also requires its checkpoint and matching prepared inputs. Use a separate disposable copy and new output locations; completed-run overwrite guards are intentional. Do not substitute the historical pilot cohort or pool historical V2 with the final benchmark. Retraining in a different environment is not a promise of byte-identical checkpoints.
+
+To restore the primary and secondary-screening Amazon raw inputs from the official source, run from the repository root. These downloads are optional for the web application and unnecessary for reading the committed results:
+
+```sh
+mkdir -p data/raw/amazon2023
+for name in Health_and_Household Sports_and_Outdoors Movies_and_TV Grocery_and_Gourmet_Food CDs_and_Vinyl; do
+  target="data/raw/amazon2023/$name.csv.gz"
+  if ! test -e "$target"; then
+    curl --fail --location --retry 3 "https://mcauleylab.ucsd.edu/public_datasets/data/amazon_2023/benchmark/0core/rating_only/$name.csv.gz" --output "$target.part" &&
+      mv "$target.part" "$target"
+  fi
+done
+shasum -a 256 data/raw/amazon2023/*.csv.gz
+```
+
+Compare the output with the exact hashes in `data/README.md`; stop if any differ. The URLs are the established official sources, not a guarantee that future downloads remain byte-identical. The data guide records original sizes, preparation procedures and the distinction between exact retained artifacts and environment-dependent regeneration.
+
+Repository: [venkatavivekp-debug/recommendation-system-model](https://github.com/venkatavivekp-debug/recommendation-system-model). Stabilized implementation commit: `97e518b7c894486e4c767d0d34a40d95548cc050`. The `academic-submission-fall-2026` tag preserves the reviewed baseline at `b73053681f0681c6e1540a9b7bb79768d581fe00`. Setup documentation and neutral demo identities do not alter the algorithms or frozen research results.
